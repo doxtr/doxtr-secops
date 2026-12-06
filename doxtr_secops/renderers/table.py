@@ -1,0 +1,488 @@
+"""Docutils table and Items x Targets matrix builders for ``doxtr-secops``."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from docutils import nodes
+
+from ..engine import group_exposures
+from ..links import SecopsLinkResolver
+from ..model import ResolvedExposure, SEVERITY_RANK
+from ..theme_adapter import severity_to_tone, status_to_tone
+
+DEFAULT_TABLE_COLUMNS: Tuple[str, ...] = (
+    "Item",
+    "Type",
+    "Severity",
+    "Target",
+    "Team",
+    "Env",
+    "Component",
+    "State",
+    "Status",
+    "Raised",
+    "Resolved",
+    "TTF (d)",
+    "Planned / Due",
+    "Ticket",
+)
+
+_COLUMN_ALIASES: Dict[str, str] = {
+    "item": "Item",
+    "item_id": "Item",
+    "title": "Title",
+    "type": "Type",
+    "item_type": "Type",
+    "severity": "Severity",
+    "sev": "Severity",
+    "target": "Target",
+    "target_name": "Target",
+    "target_id": "Target ID",
+    "team": "Team",
+    "department": "Department",
+    "dept": "Department",
+    "env": "Env",
+    "environment": "Env",
+    "component": "Component",
+    "state": "State",
+    "status": "Status",
+    "raised": "Raised",
+    "raised_at": "Raised",
+    "started": "Started",
+    "started_at": "Started",
+    "resolved": "Resolved",
+    "resolved_at": "Resolved",
+    "ttf": "TTF (d)",
+    "ttf (d)": "TTF (d)",
+    "time_to_fix": "TTF (d)",
+    "time_to_fix_days": "TTF (d)",
+    "active": "Active (d)",
+    "active (d)": "Active (d)",
+    "active_days": "Active (d)",
+    "age": "Age (d)",
+    "age (d)": "Age (d)",
+    "open_age_days": "Age (d)",
+    "planned": "Planned / Due",
+    "planned / due": "Planned / Due",
+    "planned_pi": "Planned PI",
+    "planned_sprint": "Planned Sprint",
+    "due": "Due Date",
+    "due_date": "Due Date",
+    "ticket": "Ticket",
+    "cves": "CVEs",
+    "cve": "CVEs",
+    "cve_ids": "CVEs",
+    "cvss": "CVSS",
+    "cvss_score": "CVSS",
+    "epss": "EPSS",
+    "kev": "KEV",
+    "cwe": "CWE",
+    "reported_by": "Reported By",
+    "current_version": "Current Ver",
+    "current ver": "Current Ver",
+    "fixed_version": "Fixed Ver",
+    "fixed ver": "Fixed Ver",
+    "notes": "Notes",
+}
+
+
+def parse_columns_option(raw: Optional[str]) -> Tuple[str, ...]:
+    """Parse comma-separated ``:columns:`` option into canonical column headings."""
+    if not raw or not raw.strip():
+        return DEFAULT_TABLE_COLUMNS
+    cols: List[str] = []
+    for tok in raw.split(","):
+        clean = tok.strip()
+        if not clean:
+            continue
+        cols.append(_COLUMN_ALIASES.get(clean.lower(), clean))
+    return tuple(cols) if cols else DEFAULT_TABLE_COLUMNS
+
+
+def _make_entry(
+    content_nodes: Sequence[nodes.Node],
+    *,
+    extra_classes: Sequence[str] = (),
+    is_header: bool = False,
+) -> nodes.entry:
+    entry = nodes.entry(classes=list(extra_classes))
+    para = nodes.paragraph()
+    for node in content_nodes:
+        para += node
+    entry += para
+    if is_header:
+        entry["classes"] = list(extra_classes)
+    return entry
+
+
+def _make_text_entry(
+    text: str,
+    *,
+    extra_classes: Sequence[str] = (),
+) -> nodes.entry:
+    return _make_entry([nodes.Text(text)], extra_classes=extra_classes)
+
+
+def _render_item_cell(exp: ResolvedExposure, link_resolver: SecopsLinkResolver) -> List[nodes.Node]:
+    item = exp.item
+    out: List[nodes.Node] = []
+    url_info = link_resolver.resolve_url_or_xlink(item.url) if item.url else None
+    if url_info is None and item.item_type == "cve":
+        url_info = link_resolver.resolve_cve(item.item_id)
+    elif url_info is None and item.cve_ids and item.item_id.upper() == item.cve_ids[0]:
+        url_info = link_resolver.resolve_cve(item.cve_ids[0])
+
+    if url_info is not None:
+        ref = nodes.reference(refuri=url_info[0], internal=False)
+        ref += nodes.strong("", item.item_id)
+        out.append(ref)
+    else:
+        out.append(nodes.strong("", item.item_id))
+
+    if item.title and item.title != item.item_id:
+        out.append(nodes.Text(f" — {item.title}"))
+    if item.kev:
+        badge = nodes.inline("", " [KEV]", classes=["doxtr-secops-badge", "doxtr-secops-badge-kev"])
+        out.append(badge)
+    return out
+
+
+def _render_cve_list_nodes(exp: ResolvedExposure, link_resolver: SecopsLinkResolver) -> List[nodes.Node]:
+    if not exp.item.cve_ids:
+        return [nodes.Text("-")]
+    out: List[nodes.Node] = []
+    for idx, cve in enumerate(exp.item.cve_ids):
+        if idx > 0:
+            out.append(nodes.Text(", "))
+        res = link_resolver.resolve_cve(cve)
+        if res is not None:
+            ref = nodes.reference(refuri=res[0], internal=False)
+            ref += nodes.Text(cve)
+            out.append(ref)
+        else:
+            out.append(nodes.Text(cve))
+    return out
+
+
+def _render_cell_for_column(
+    col: str,
+    exp: ResolvedExposure,
+    link_resolver: SecopsLinkResolver,
+) -> nodes.entry:
+    if col == "Item":
+        return _make_entry(_render_item_cell(exp, link_resolver), extra_classes=["doxtr-secops-col-item"])
+    if col == "Title":
+        return _make_text_entry(exp.item.title)
+    if col == "Type":
+        return _make_text_entry(exp.item.item_type)
+    if col == "Severity":
+        tone = severity_to_tone(exp.item.severity)
+        return _make_text_entry(
+            exp.item.severity.upper(),
+            extra_classes=[
+                f"doxtr-tone-{tone}",
+                f"doxtr-secops-sev-{exp.item.severity}",
+            ],
+        )
+    if col == "Target":
+        label = exp.target.target_name
+        if exp.target.target_id and exp.target.target_id != exp.target.target_name:
+            label = f"{exp.target.target_name} ({exp.target.target_id})"
+        return _make_text_entry(label)
+    if col == "Target ID":
+        return _make_text_entry(exp.target.target_id)
+    if col == "Team":
+        return _make_text_entry(exp.target.team or "-")
+    if col == "Department":
+        return _make_text_entry(exp.target.department or "-")
+    if col == "Env":
+        return _make_text_entry(exp.target.environment or "-")
+    if col == "Component":
+        comp_txt = exp.component or "-"
+        if exp.detected_version and exp.component:
+            comp_txt = f"{exp.component}:{exp.detected_version}"
+        return _make_text_entry(comp_txt)
+    if col == "State":
+        tone = "danger" if exp.is_overdue else ("warning" if exp.state_bucket == "open" else "success")
+        label = "OPEN (OVERDUE)" if (exp.state_bucket == "open" and exp.is_overdue) else exp.state_bucket.upper()
+        return _make_text_entry(label, extra_classes=[f"doxtr-tone-{tone}"])
+    if col == "Status":
+        tone = status_to_tone(exp.status, is_overdue=exp.is_overdue)
+        label = f"{exp.status} (implied)" if exp.is_implied else exp.status
+        return _make_text_entry(
+            label,
+            extra_classes=[f"doxtr-tone-{tone}", f"doxtr-secops-status-{exp.status}"],
+        )
+    if col == "Raised":
+        return _make_text_entry(exp.item.raised_at.isoformat() if exp.item.raised_at else "-")
+    if col == "Started":
+        return _make_text_entry(exp.started_at.isoformat() if exp.started_at else "-")
+    if col == "Resolved":
+        return _make_text_entry(exp.resolved_at.isoformat() if exp.resolved_at else "-")
+    if col == "TTF (d)":
+        return _make_text_entry(str(exp.time_to_fix_days) if exp.time_to_fix_days is not None else "-")
+    if col == "Active (d)":
+        return _make_text_entry(str(exp.active_days) if exp.active_days is not None else "-")
+    if col == "Age (d)":
+        return _make_text_entry(str(exp.open_age_days) if exp.open_age_days is not None else "-")
+    if col == "Planned / Due":
+        parts: List[str] = []
+        if exp.planned_label:
+            parts.append(exp.planned_label)
+        if exp.item.due_date is not None:
+            parts.append(f"due {exp.item.due_date.isoformat()}")
+        txt = "; ".join(parts) if parts else ("UNPLANNED" if exp.state_bucket == "open" else "-")
+        cls = ["doxtr-tone-danger"] if exp.is_overdue else (["doxtr-tone-warning"] if exp.is_unplanned_past_grace else [])
+        return _make_text_entry(txt, extra_classes=cls)
+    if col == "Planned PI":
+        return _make_text_entry(exp.planned_pi or "-")
+    if col == "Planned Sprint":
+        return _make_text_entry(exp.planned_sprint or "-")
+    if col == "Due Date":
+        return _make_text_entry(exp.item.due_date.isoformat() if exp.item.due_date else "-")
+    if col == "Ticket":
+        if not exp.ticket:
+            return _make_text_entry("-")
+        res = link_resolver.resolve_ticket(exp.ticket)
+        if res is not None:
+            ref = nodes.reference(refuri=res[0], internal=False)
+            ref += nodes.Text(res[1] or exp.ticket)
+            return _make_entry([ref])
+        return _make_text_entry(exp.ticket)
+    if col == "CVEs":
+        return _make_entry(_render_cve_list_nodes(exp, link_resolver))
+    if col == "CVSS":
+        return _make_text_entry(f"{exp.item.cvss_score:.1f}" if exp.item.cvss_score is not None else "-")
+    if col == "EPSS":
+        return _make_text_entry(f"{exp.item.epss * 100:.1f}%" if exp.item.epss is not None else "-")
+    if col == "KEV":
+        return _make_text_entry("Yes" if exp.item.kev else "No", extra_classes=["doxtr-tone-danger"] if exp.item.kev else [])
+    if col == "CWE":
+        return _make_text_entry(", ".join(exp.item.cwe) if exp.item.cwe else "-")
+    if col == "Reported By":
+        return _make_text_entry(exp.reported_by or "-")
+    if col == "Current Ver":
+        return _make_text_entry(exp.current_version or "-")
+    if col == "Fixed Ver":
+        return _make_text_entry(exp.item.fixed_version or "-")
+    if col == "Notes":
+        return _make_text_entry(exp.notes or "-")
+    return _make_text_entry("-")
+
+
+def _assemble_docutils_table(
+    headers: Sequence[str],
+    body_rows: Sequence[Sequence[nodes.entry]],
+    *,
+    caption: Optional[str],
+    extra_classes: Sequence[str],
+    interactive: bool,
+    table_id: str,
+) -> nodes.table:
+    table = nodes.table(classes=["doxtr-secops-table", *extra_classes])
+    table["doxtr_secops_meta"] = {
+        "interactive": interactive,
+        "table_id": table_id,
+        "body_count": len(body_rows),
+    }
+    if caption:
+        table += nodes.title("", caption)
+
+    ncols = max(1, len(headers))
+    tgroup = nodes.tgroup(cols=ncols)
+    table += tgroup
+
+    width = max(1, round(100 / ncols))
+    for _ in range(ncols):
+        tgroup += nodes.colspec(colwidth=width)
+
+    thead = nodes.thead()
+    hrow = nodes.row()
+    for hdr in headers:
+        hrow += _make_text_entry(hdr)
+    thead += hrow
+    tgroup += thead
+
+    tbody = nodes.tbody()
+    for r_entries in body_rows:
+        row = nodes.row()
+        for entry in r_entries:
+            row += entry
+        tbody += row
+    tgroup += tbody
+    return table
+
+
+def build_table_nodes(
+    exposures: Sequence[ResolvedExposure],
+    *,
+    group_by: str = "none",
+    columns: Optional[str] = None,
+    link_resolver: Optional[SecopsLinkResolver] = None,
+    title: Optional[str] = None,
+    caption: Optional[str] = None,
+    extra_classes: Sequence[str] = (),
+    interactive: bool = True,
+    table_id: str = "secops-table",
+) -> List[nodes.Node]:
+    """Build bare docutils ``nodes.table`` (and optional rubric headings) for exposures."""
+    resolver = link_resolver or SecopsLinkResolver()
+    cols = parse_columns_option(columns)
+
+    out: List[nodes.Node] = []
+    if title and not caption:
+        out.append(nodes.rubric("", title, classes=["doxtr-secops-title"]))
+
+    if not exposures:
+        empty_note = nodes.paragraph(classes=["doxtr-secops-empty"])
+        empty_note += nodes.Text("No security findings matched the selected filters.")
+        out.append(empty_note)
+        return out
+
+    groups = group_exposures(exposures, group_by=group_by)
+    show_group_headings = (group_by or "none").strip().lower() not in ("", "none")
+
+    for idx, (group_name, group_items) in enumerate(groups):
+        if show_group_headings:
+            out.append(
+                nodes.rubric(
+                    "",
+                    f"{group_name} ({len(group_items)})",
+                    classes=["doxtr-secops-group-heading"],
+                )
+            )
+        body_rows = [
+            [_render_cell_for_column(col, exp, resolver) for col in cols]
+            for exp in group_items
+        ]
+        tbl_caption = caption if (idx == 0 and caption) else None
+        out.append(
+            _assemble_docutils_table(
+                cols,
+                body_rows,
+                caption=tbl_caption,
+                extra_classes=extra_classes,
+                interactive=interactive,
+                table_id=f"{table_id}-{idx}",
+            )
+        )
+    return out
+
+
+def build_matrix_nodes(
+    exposures: Sequence[ResolvedExposure],
+    *,
+    link_resolver: Optional[SecopsLinkResolver] = None,
+    title: Optional[str] = None,
+    caption: Optional[str] = None,
+    extra_classes: Sequence[str] = (),
+    interactive: bool = True,
+    table_id: str = "secops-matrix",
+) -> List[nodes.Node]:
+    """Build an Items x Targets status matrix as a standard docutils ``nodes.table``."""
+    resolver = link_resolver or SecopsLinkResolver()
+    out: List[nodes.Node] = []
+    if title and not caption:
+        out.append(nodes.rubric("", title, classes=["doxtr-secops-title"]))
+
+    if not exposures:
+        empty_note = nodes.paragraph(classes=["doxtr-secops-empty"])
+        empty_note += nodes.Text("No security findings matched the selected filters.")
+        out.append(empty_note)
+        return out
+
+    # Ordered unique items and targets
+    items_map: Dict[str, Any] = {}
+    targets_map: Dict[str, Any] = {}
+    cell_map: Dict[Tuple[str, str], List[ResolvedExposure]] = {}
+
+    for exp in exposures:
+        items_map[exp.item.item_id] = exp.item
+        targets_map[exp.target.target_id] = exp.target
+        cell_map.setdefault((exp.item.item_id, exp.target.target_id), []).append(exp)
+
+    ordered_items = sorted(
+        items_map.values(),
+        key=lambda it: (-SEVERITY_RANK.get(it.severity, 0), it.item_id),
+    )
+    ordered_targets = sorted(
+        targets_map.values(),
+        key=lambda tg: (tg.team.lower(), tg.target_name.lower(), tg.target_id),
+    )
+
+    headers = ["Item", "Severity", "Type"] + [
+        f"{tg.target_name} ({tg.team})" if tg.team else tg.target_name for tg in ordered_targets
+    ]
+
+    body_rows: List[List[nodes.entry]] = []
+    for item in ordered_items:
+        item_url = resolver.resolve_url_or_xlink(item.url) if item.url else None
+        if item_url is None and (item.item_type == "cve" or (item.cve_ids and item.item_id.upper() == item.cve_ids[0])):
+            item_url = resolver.resolve_cve(item.item_id)
+        item_nodes: List[nodes.Node] = []
+        if item_url is not None:
+            ref = nodes.reference(refuri=item_url[0], internal=False)
+            ref += nodes.strong("", item.item_id)
+            item_nodes.append(ref)
+        else:
+            item_nodes.append(nodes.strong("", item.item_id))
+        if item.title and item.title != item.item_id:
+            item_nodes.append(nodes.Text(f" — {item.title}"))
+
+        sev_tone = severity_to_tone(item.severity)
+        row_entries: List[nodes.entry] = [
+            _make_entry(item_nodes),
+            _make_text_entry(item.severity.upper(), extra_classes=[f"doxtr-tone-{sev_tone}"]),
+            _make_text_entry(item.item_type),
+        ]
+
+        for tg in ordered_targets:
+            hits = cell_map.get((item.item_id, tg.target_id), [])
+            if not hits:
+                row_entries.append(_make_text_entry("—", extra_classes=["doxtr-secops-matrix-na"]))
+                continue
+
+            labels: List[str] = []
+            has_open = False
+            has_overdue = False
+            all_na = True
+            for h in hits:
+                prefix = f"{h.component}: " if len(hits) > 1 and h.component else ""
+                if h.state_bucket == "open":
+                    has_open = True
+                    all_na = False
+                    if h.is_overdue:
+                        has_overdue = True
+                    plan = h.planned_pi or h.planned_sprint or (h.planned_date.isoformat() if h.planned_date else "unplanned")
+                    imp = "*" if h.is_implied else ""
+                    labels.append(f"{prefix}{h.status}{imp} ({plan})")
+                else:
+                    if h.status != "not_applicable":
+                        all_na = False
+                    ttf = f", {h.time_to_fix_days}d" if h.time_to_fix_days is not None else ""
+                    labels.append(f"{prefix}{h.status}{ttf}")
+
+            if has_overdue:
+                tone = "danger"
+            elif has_open:
+                tone = "warning"
+            elif all_na:
+                tone = "secondary"
+            else:
+                tone = "success"
+            row_entries.append(_make_text_entry("; ".join(labels), extra_classes=[f"doxtr-tone-{tone}"]))
+
+        body_rows.append(row_entries)
+
+    out.append(
+        _assemble_docutils_table(
+            headers,
+            body_rows,
+            caption=caption,
+            extra_classes=["doxtr-secops-matrix", *extra_classes],
+            interactive=interactive,
+            table_id=table_id,
+        )
+    )
+    return out

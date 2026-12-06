@@ -1,0 +1,284 @@
+/* Styling for doxtr-secops (uses doxtr-theme-core CSS variables with safe light/dark fallbacks) */
+
+.doxtr-secops-container {
+  margin-block: 1.25rem;
+}
+
+.doxtr-secops-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.doxtr-secops-filter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 16rem;
+}
+
+.doxtr-secops-filter-label {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  max-width: 26rem;
+}
+
+.doxtr-secops-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.doxtr-secops-filter-input {
+  width: 100%;
+  padding: 0.38rem 0.65rem;
+  font-size: 0.9rem;
+  color: var(--dd-text, #0f172a);
+  background-color: var(--dd-bg, #ffffff);
+  border: 1px solid var(--dd-border, #cbd5e1);
+  border-radius: 0.35rem;
+}
+
+.doxtr-secops-filter-input:focus {
+  outline: 2px solid var(--dd-primary, #183060);
+  outline-offset: 1px;
+}
+
+.doxtr-secops-count {
+  font-size: 0.85rem;
+  color: var(--dd-text-muted, #475569);
+  white-space: nowrap;
+}
+
+.doxtr-secops-scroll {
+  overflow-x: auto;
+  width: 100%;
+}
+
+table.doxtr-secops-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.doxtr-secops-sortable thead th {
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+  padding-right: 1.5rem;
+}
+
+.doxtr-secops-sortable thead th:hover {
+  background-color: var(--dd-surface, #f8fafc);
+}
+
+.doxtr-secops-sort-indicator {
+  position: absolute;
+  right: 0.45rem;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.78em;
+  opacity: 0.65;
+}
+
+.doxtr-secops-sortable thead th[aria-sort="ascending"] .doxtr-secops-sort-indicator,
+.doxtr-secops-sortable thead th[aria-sort="descending"] .doxtr-secops-sort-indicator {
+  opacity: 1;
+  color: var(--dd-primary, #183060);
+}
+
+tr.doxtr-secops-hidden {
+  display: none;
+}
+
+.doxtr-secops-badge {
+  display: inline-block;
+  font-size: 0.75em;
+  font-weight: 700;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  vertical-align: middle;
+}
+
+.doxtr-secops-badge-kev {
+  color: var(--dd-on-danger, #ffffff);
+  background-color: var(--dd-danger, #dc2626);
+}
+
+/* Summary KPI grid & inline SVG charts */
+.doxtr-secops-summary {
+  margin-block: 1.25rem;
+}
+
+.doxtr-secops-summary-title {
+  font-weight: 700;
+  font-size: 1.05rem;
+  margin-bottom: 0.65rem;
+  color: var(--dd-text, #0f172a);
+}
+
+.doxtr-secops-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.doxtr-secops-kpi-card {
+  padding: 0.75rem 0.9rem;
+  background-color: var(--dd-surface, #f8fafc);
+  border: 1px solid var(--dd-border, #cbd5e1);
+  border-radius: 0.45rem;
+}
+
+.doxtr-secops-kpi-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--dd-text-muted, #475569);
+}
+
+.doxtr-secops-kpi-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin-top: 0.2rem;
+  color: var(--dd-text, #0f172a);
+}
+
+.doxtr-secops-kpi-sub {
+  font-size: 0.78rem;
+  margin-top: 0.15rem;
+  color: var(--dd-text-muted, #475569);
+}
+
+.doxtr-secops-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.doxtr-secops-chart-panel {
+  padding: 0.75rem;
+  background-color: var(--dd-surface, #f8fafc);
+  border: 1px solid var(--dd-border, #cbd5e1);
+  border-radius: 0.45rem;
+}
+
+.doxtr-secops-summary-table-wrap {
+  overflow-x: auto;
+}
+
+table.doxtr-secops-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+table.doxtr-secops-summary-table th,
+table.doxtr-secops-summary-table td {
+  padding: 0.42rem 0.6rem;
+  border: 1px solid var(--dd-border, #cbd5e1);
+  text-align: left;
+}
+
+table.doxtr-secops-summary-table thead th {
+  background-color: var(--dd-surface-alt, #eef2f7);
+  font-weight: 700;
+}
+
+/* Native SVG timeline wrapper */
+.doxtr-secops-timeline-wrap {
+  margin-block: 1.25rem;
+  overflow-x: auto;
+}
+
+.doxtr-secops-timeline-svg {
+  display: block;
+  min-width: 640px;
+}
+
+.doxtr-secops-timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  font-size: 0.8rem;
+  color: var(--dd-text-muted, #475569);
+  margin-top: 0.4rem;
+}
+
+.doxtr-secops-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.doxtr-secops-legend-swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 0.15rem;
+}
+
+.doxtr-secops-swatch-closed {
+  background-color: var(--dd-success, #15803d);
+}
+
+.doxtr-secops-swatch-progress {
+  background-color: var(--dd-info, #0284c7);
+}
+
+.doxtr-secops-swatch-unpatched {
+  background-color: var(--dd-warning, #d97706);
+}
+
+.doxtr-secops-swatch-overdue {
+  background-color: var(--dd-danger, #dc2626);
+}
+
+/* Semantic tones (preferring WCAG-checked theme-core tinted tokens with safe fallbacks) */
+td.doxtr-tone-primary,
+th.doxtr-tone-primary {
+  background-color: #e8eef8;
+  background-color: color-mix(in srgb, var(--dd-primary, #183060) 14%, var(--dd-bg, #ffffff));
+}
+
+td.doxtr-tone-secondary,
+th.doxtr-tone-secondary {
+  background-color: #eef2f6;
+  background-color: color-mix(in srgb, var(--dd-secondary, #4e6a85) 14%, var(--dd-bg, #ffffff));
+}
+
+td.doxtr-tone-info,
+th.doxtr-tone-info {
+  background-color: #e6f6fc;
+  background-color: var(--dd-tint-info, color-mix(in srgb, var(--dd-info, #0284c7) 14%, var(--dd-bg, #ffffff)));
+}
+
+td.doxtr-tone-success,
+th.doxtr-tone-success {
+  background-color: #e7f8ee;
+  background-color: var(--dd-tint-success, color-mix(in srgb, var(--dd-success, #15803d) 15%, var(--dd-bg, #ffffff)));
+}
+
+td.doxtr-tone-warning,
+th.doxtr-tone-warning {
+  background-color: #fef3e6;
+  background-color: var(--dd-tint-warning, color-mix(in srgb, var(--dd-warning, #d97706) 16%, var(--dd-bg, #ffffff)));
+}
+
+td.doxtr-tone-danger,
+th.doxtr-tone-danger {
+  background-color: #fdeaea;
+  background-color: var(--dd-tint-danger, color-mix(in srgb, var(--dd-danger, #dc2626) 16%, var(--dd-bg, #ffffff)));
+}

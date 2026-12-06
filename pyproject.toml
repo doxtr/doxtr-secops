@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doxtr-secops"
+dynamic = ["version"]
+authors = [{ name = "Jens Frey" }]
+description = "Multi-team security advisory, CVE, bug bounty, risk, and incident remediation tracker extension for Sphinx with CSV/XLSX/ODS inputs and doxtr-roadmap PI/sprint integration."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Framework :: Sphinx :: Extension",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "sphinx>=5.0",
+    "docutils>=0.18",
+    "doxtr-data-core>=0.1.0",
+    "packaging>=23.0",
+    "openpyxl>=3.1",
+    "odfpy>=1.4",
+]
+
+[project.urls]
+Homepage = "https://github.com/doxtr/doxtr-secops"
+
+[project.optional-dependencies]
+roadmap = [
+    "doxtr-roadmap>=0.3.0",
+    "sphinxcontrib-plantuml>=0.9",
+]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "doxtr-xlink>=2.1.0",
+    "doxtr-roadmap>=0.3.0",
+    "sphinxcontrib-plantuml>=0.9",
+    "doxtr-theme-core>=0.5.0",
+    "doxtr-pdf-theme-core>=2.2.0",
+    "doxtr-html-theme-core>=0.5.0",
+    "doxtr-epub-theme-core>=0.4.0",
+    "sphinxcontrib-confluencebuilder>=2.0",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["doxtr_secops*"]
+
+[tool.setuptools.package-data]
+doxtr_secops = ["static/*.css", "static/*.js"]
+
+[tool.setuptools.dynamic]
+version = { attr = "doxtr_secops.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+
+[tool.coverage.run]
+source = ["doxtr_secops"]
+omit = ["*/test_*"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80

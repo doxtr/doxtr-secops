@@ -1,0 +1,140 @@
+"""LaTeX/PDF PostTransform and theme-core preamble integration for ``doxtr-secops``."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from docutils import nodes
+from sphinx.transforms.post_transforms import SphinxPostTransform
+
+from ..nodes import secops_summary_node, secops_timeline_svg_node
+from ..renderers.summary import (
+    build_summary_docutils_nodes,
+    render_summary_latex,
+)
+from ..renderers.timeline import (
+    build_timeline_docutils_nodes,
+    render_timeline_latex,
+)
+from ..theme_adapter import hex_to_latex_rgb, resolve_palette_context
+
+_LATEX_PREAMBLE_MARKER = "%% DOXTR_SECOPS_COLORS_V1"
+
+
+def build_latex_preamble_snippet(config: Any) -> str:
+    """Return LaTeX ``\\definecolor`` definitions + trial-safe ``\\doxtrSecopsCellColor``."""
+    ctx = resolve_palette_context(config)
+    tones = ctx["tones"]
+    summary_bg = ctx["summary_bg"]
+
+    lines = [
+        _LATEX_PREAMBLE_MARKER,
+        r"\makeatletter",
+        rf"\definecolor{{ddSecopsSummaryBg}}{{rgb}}{{{hex_to_latex_rgb(summary_bg)}}}",
+    ]
+    for tone_name, hex_val in sorted(tones.items()):
+        macro_name = f"ddSecopsTone{tone_name.capitalize()}"
+        lines.append(rf"\definecolor{{{macro_name}}}{{rgb}}{{{hex_to_latex_rgb(hex_val)}}}")
+
+    lines.extend([
+        r"\providecommand{\doxtrSecopsCellColor}[1]{%",
+        r"  \ifx\equation$%$%",
+        r"  \else",
+        r"    \@ifundefined{cellcolor}{}{\cellcolor{#1}}%",
+        r"  \fi",
+        r"}",
+        r"\makeatother",
+    ])
+    return "\n".join(lines)
+
+
+def register_latex_preamble(app: Any, config: Any) -> None:
+    """Inject secops colors/macros into ``latex_elements['preamble']`` cleanly."""
+    if not hasattr(config, "latex_elements") or not isinstance(config.latex_elements, dict):
+        config.latex_elements = {}
+    existing = config.latex_elements.get("preamble", "") or ""
+    if _LATEX_PREAMBLE_MARKER in existing:
+        return
+    snippet = build_latex_preamble_snippet(config)
+    config.latex_elements["preamble"] = (existing + "\n" + snippet).lstrip("\n")
+
+
+def _extract_tone_color_name(classes: list[str]) -> str | None:
+    for cls in classes:
+        if cls.startswith("doxtr-tone-"):
+            tone = cls[len("doxtr-tone-"):].strip().lower()
+            return f"ddSecopsTone{tone.capitalize()}"
+    return None
+
+
+def visit_secops_summary_latex(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_summary_node`` cleanly in LaTeX/PDF."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    latex = render_summary_latex(
+        node["metrics"],
+        palette_ctx,
+        title=node.get("title", ""),
+    )
+    visitor.body.append("\n" + latex + "\n")
+    raise nodes.SkipNode
+
+
+def visit_secops_timeline_svg_latex(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_timeline_svg_node`` fallback schedule table in LaTeX/PDF."""
+    latex = render_timeline_latex(
+        node["exposures"],
+        group_by=node.get("group_by", "team"),
+        title=node.get("title", "Security Remediation Timeline"),
+    )
+    visitor.body.append("\n" + latex + "\n")
+    raise nodes.SkipNode
+
+
+class SecopsLatexPostTransform(SphinxPostTransform):
+    """Apply semantic-tone cell shading on unwrapped LaTeX ``doxtr-secops-table`` nodes."""
+
+    default_priority = 450
+    builders = ("latex",)
+
+    def run(self, **kwargs: Any) -> None:
+        register_latex_preamble(None, self.config)
+
+        for sum_node in list(self.document.findall(secops_summary_node)):
+            replacement = build_summary_docutils_nodes(
+                sum_node["metrics"],
+                title=sum_node.get("title", ""),
+            )
+            sum_node.replace_self(replacement)
+
+        for tl_node in list(self.document.findall(secops_timeline_svg_node)):
+            replacement = build_timeline_docutils_nodes(
+                tl_node["exposures"],
+                group_by=tl_node.get("group_by", "team"),
+                title=tl_node.get("title", "Security Remediation Timeline"),
+            )
+            tl_node.replace_self(replacement)
+
+        for table_node in list(self.document.findall(nodes.table)):
+            if "doxtr-secops-table" not in table_node.get("classes", []):
+                continue
+            if table_node.get("_doxtr_secops_latex_done"):
+                continue
+            table_node["_doxtr_secops_latex_done"] = True
+
+            for entry in table_node.findall(nodes.entry):
+                if entry.get("morecols", 0) or entry.get("morerows", 0):
+                    continue
+                eclasses = entry.get("classes", [])
+                color_name = _extract_tone_color_name(eclasses)
+                if not color_name and "doxtr-secops-summary-cell" in eclasses:
+                    color_name = "ddSecopsSummaryBg"
+                if color_name:
+                    entry.insert(
+                        0,
+                        nodes.raw(
+                            "",
+                            rf"\doxtrSecopsCellColor{{{color_name}}}",
+                            format="latex",
+                        ),
+                    )
