@@ -582,7 +582,7 @@ def build_timeline_docutils_nodes(
     thead = nodes.thead()
     hr = nodes.row()
     for h in headers:
-        e = nodes.entry(classes=["doxtr-secops-summary-cell"])
+        e = nodes.entry()
         e += nodes.paragraph("", h)
         hr += e
     thead += hr

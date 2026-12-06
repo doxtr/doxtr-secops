@@ -374,7 +374,7 @@ def build_summary_docutils_nodes(
         out.append(nodes.rubric("", title, classes=["doxtr-secops-title"]))
 
     ov = metrics.overall
-    kpi_tbl = nodes.table(classes=["doxtr-secops-table", "doxtr-secops-kpi-table"])
+    kpi_tbl = nodes.table(classes=["doxtr-secops-table", "doxtr-secops-kpi-table", "no-landscape"])
     kpi_tg = nodes.tgroup(cols=4)
     kpi_tbl += kpi_tg
     for _ in range(4):
@@ -382,7 +382,7 @@ def build_summary_docutils_nodes(
     kpi_head = nodes.thead()
     hrow = nodes.row()
     for lbl in ("Total Exposures", "Open", "Closed", "Mean / Median TTF"):
-        ent = nodes.entry(classes=["doxtr-secops-summary-cell"])
+        ent = nodes.entry()
         ent += nodes.paragraph("", lbl)
         hrow += ent
     kpi_head += hrow
@@ -425,7 +425,7 @@ def build_summary_docutils_nodes(
         thead = nodes.thead()
         hr = nodes.row()
         for h in headers:
-            e = nodes.entry(classes=["doxtr-secops-summary-cell"])
+            e = nodes.entry()
             e += nodes.paragraph("", h)
             hr += e
         thead += hr

@@ -130,12 +130,78 @@ def test_latex_builder_light_and_dark(tmp_path: Path):
             assert app.statuscode == 0
             tex = next((out / "latex").glob("*.tex")).read_text(encoding="utf-8")
             assert "ddSecopsSummaryBg" in tex
-            assert r"\doxtrSecopsCellColor{ddSecopsSummaryBg}" in tex
+            assert r"\doxtrSecopsCellColor{ddSecopsToneDanger}" in tex
+            assert r"\sphinxstyletheadfamily \doxtrSecopsCellColor" not in tex
             assert r"\doxtrSecopsCellColor" in tex
             assert "Customer Gateway" in tex
             assert r"\begin{longtable}" in tex or r"\begin{tabulary}" in tex
         finally:
             app.cleanup()
+
+
+def test_docutils_summary_and_timeline_headers_preserve_theme_styling():
+    from docutils import nodes
+
+    from doxtr_secops.model import (
+        GroupMetrics,
+        ItemRecord,
+        ResolvedExposure,
+        SummaryMetrics,
+        TargetRecord,
+    )
+    from doxtr_secops.renderers.summary import build_summary_docutils_nodes
+    from doxtr_secops.renderers.timeline import build_timeline_docutils_nodes
+
+    metrics = SummaryMetrics(
+        overall=GroupMetrics(
+            name="overall",
+            total=2,
+            open_count=1,
+            closed_count=1,
+            implied_count=0,
+            overdue_count=0,
+            unplanned_count=0,
+            kev_open_count=0,
+            ttf_avg_days=5.0,
+            ttf_median_days=5.0,
+            active_ttf_avg_days=2.0,
+        ),
+        groups=[
+            GroupMetrics(
+                name="Platform",
+                total=2,
+                open_count=1,
+                closed_count=1,
+                implied_count=0,
+                overdue_count=0,
+                unplanned_count=0,
+                ttf_avg_days=5.0,
+                ttf_median_days=5.0,
+                active_ttf_avg_days=2.0,
+            )
+        ],
+        group_by="team",
+    )
+    summary_nodes = build_summary_docutils_nodes(metrics, title="KPI")
+    tables = [n for n in summary_nodes if isinstance(n, nodes.table)]
+    assert len(tables) == 2
+    assert "no-landscape" in tables[0].get("classes", [])
+    for tbl in tables:
+        for thead in tbl.findall(nodes.thead):
+            for entry in thead.findall(nodes.entry):
+                assert "doxtr-secops-summary-cell" not in entry.get("classes", [])
+
+    exp = ResolvedExposure(
+        key=("CVE-2027-0001", "t1", ""),
+        item=ItemRecord(item_id="CVE-2027-0001", item_type="cve", title="Demo", severity="high"),
+        target=TargetRecord(target_id="t1", target_name="Gateway", team="Platform"),
+    )
+    tl_populated = build_timeline_docutils_nodes([exp], title="Timeline")
+    tl_tables = [n for n in tl_populated if isinstance(n, nodes.table)]
+    assert len(tl_tables) == 1
+    for thead in tl_tables[0].findall(nodes.thead):
+        for entry in thead.findall(nodes.entry):
+            assert "doxtr-secops-summary-cell" not in entry.get("classes", [])
 
 
 def test_epub_builder_strict_xml_no_js(tmp_path: Path):

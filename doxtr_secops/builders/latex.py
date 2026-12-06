@@ -91,6 +91,16 @@ def visit_secops_timeline_svg_latex(visitor: Any, node: nodes.Node) -> None:
     raise nodes.SkipNode
 
 
+def _is_in_thead(node: nodes.Node) -> bool:
+    """Return True when *node* is inside a table header (``nodes.thead``)."""
+    parent = getattr(node, "parent", None)
+    while parent is not None:
+        if isinstance(parent, nodes.thead):
+            return True
+        parent = getattr(parent, "parent", None)
+    return False
+
+
 class SecopsLatexPostTransform(SphinxPostTransform):
     """Apply semantic-tone cell shading on unwrapped LaTeX ``doxtr-secops-table`` nodes."""
 
@@ -124,6 +134,8 @@ class SecopsLatexPostTransform(SphinxPostTransform):
 
             for entry in table_node.findall(nodes.entry):
                 if entry.get("morecols", 0) or entry.get("morerows", 0):
+                    continue
+                if _is_in_thead(entry):
                     continue
                 eclasses = entry.get("classes", [])
                 color_name = _extract_tone_color_name(eclasses)
