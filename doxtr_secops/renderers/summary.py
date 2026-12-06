@@ -31,6 +31,8 @@ def _latex_escape(text: Any) -> str:
         ("}", r"\}"),
         ("~", r"\textasciitilde{}"),
         ("^", r"\textasciicircum{}"),
+        ("—", "---"),
+        ("–", "--"),
     )
     for src, dst in replacements:
         s = s.replace(src, dst)
@@ -309,37 +311,265 @@ def render_summary_html(
     return "\n".join(parts)
 
 
+def _truncate_label(name: str, max_len: int) -> str:
+    if len(name) <= max_len:
+        return name
+    return name[: max(1, max_len - 3)] + "..."
+
+
+def _kpi_value_fontsize(val: str) -> str:
+    if len(val) <= 10:
+        return r"\fontsize{12.5}{14.5}\selectfont"
+    if len(val) <= 16:
+        return r"\fontsize{10.5}{12.5}\selectfont"
+    return r"\fontsize{9.0}{11.0}\selectfont"
+
+
+def _emit_kpi_cards_tikz(ov: GroupMetrics, *, has_charts: bool) -> List[str]:
+    """Build TikZ block for the 4 equal-width rounded KPI cards."""
+    closed_pct = f"{round(ov.closed_ratio * 100)}%"
+    kpis = [
+        ("TOTAL EXPOSURES", str(ov.total), f"{ov.implied_count} implied"),
+        ("OPEN", str(ov.open_count), f"{ov.overdue_count} overdue / {ov.unplanned_count} unplanned"),
+        ("CLOSED", f"{ov.closed_count} ({closed_pct})", f"{ov.kev_open_count} open KEV"),
+        (
+            "MEAN / MEDIAN TTF",
+            f"{_fmt_days(ov.ttf_avg_days)} / {_fmt_days(ov.ttf_median_days)}",
+            f"Active mean {_fmt_days(ov.active_ttf_avg_days)}",
+        ),
+    ]
+    lines: List[str] = [
+        r"\noindent\begin{tikzpicture}[x=1pt, y=1pt]",
+        r"  \pgfmathsetmacro{\secopsW}{\linewidth - 0.8}",
+        r"  \pgfmathsetmacro{\secopsGap}{7}",
+        r"  \pgfmathsetmacro{\secopsCardW}{(\secopsW - 3*\secopsGap)/4}",
+        r"  \pgfmathsetmacro{\secopsCardInner}{\secopsCardW - 14}",
+    ]
+    for idx, (k_label, k_val, k_sub) in enumerate(kpis):
+        v_font = _kpi_value_fontsize(k_val)
+        lines.extend([
+            rf"  \pgfmathsetmacro{{\secopsCardX}}{{{idx}*(\secopsCardW + \secopsGap)}}",
+            r"  \pgfmathsetmacro{\secopsCardXR}{\secopsCardX + \secopsCardW}",
+            r"  \pgfmathsetmacro{\secopsCardXT}{\secopsCardX + 7}",
+            r"  \draw[rounded corners=4pt, fill=ddSecopsSurface, draw=ddSecopsBorder, line width=0.6pt] "
+            r"(\secopsCardX, 0) rectangle (\secopsCardXR, 62);",
+            r"  \node[anchor=north west, inner sep=0pt, text width=\secopsCardInner pt, align=left, "
+            r"font=\sffamily\bfseries\fontsize{6.1}{7.4}\selectfont, text=ddSecopsMuted] "
+            rf"at (\secopsCardXT, 54.5) {{{_latex_escape(k_label)}}};",
+            r"  \node[anchor=north west, inner sep=0pt, text width=\secopsCardInner pt, align=left, "
+            rf"font=\sffamily\bfseries{v_font}, text=ddSecopsText] "
+            rf"at (\secopsCardXT, 42.0) {{{_latex_escape(k_val)}}};",
+            r"  \node[anchor=north west, inner sep=0pt, text width=\secopsCardInner pt, align=left, "
+            r"font=\sffamily\fontsize{6.2}{7.8}\selectfont, text=ddSecopsMuted] "
+            rf"at (\secopsCardXT, 22.0) {{{_latex_escape(k_sub)}}};",
+        ])
+    lines.append(r"\end{tikzpicture}\par" + (r"\nopagebreak\vspace{6pt}" if has_charts else r"\vspace{6pt}"))
+    return lines
+
+
+def _emit_legend_item(
+    lines: List[str],
+    base_macro: str,
+    dx: float,
+    ly: float,
+    color_name: str,
+    label: str,
+) -> None:
+    lines.extend([
+        rf"  \pgfmathsetmacro{{\secopsLgA}}{{{base_macro} + {dx:.1f}}}",
+        rf"  \pgfmathsetmacro{{\secopsLgB}}{{{base_macro} + {dx + 5.0:.1f}}}",
+        rf"  \pgfmathsetmacro{{\secopsLgT}}{{{base_macro} + {dx + 7.5:.1f}}}",
+        rf"  \fill[rounded corners=1pt, fill={color_name}] (\secopsLgA, {ly - 2.5:.1f}) rectangle (\secopsLgB, {ly + 2.5:.1f});",
+        rf"  \node[anchor=west, inner sep=0pt] at (\secopsLgT, {ly:.1f}) "
+        rf"{{\sffamily\fontsize{{6.1}}{{7.2}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(label)}}};",
+    ])
+
+
+def _emit_panel_header(
+    lines: List[str],
+    base_macro: str,
+    end_macro: str,
+    panel_h: float,
+    title: str,
+    legend_items: List[tuple[float, str, str]],
+) -> None:
+    lines.extend([
+        rf"  \draw[rounded corners=4pt, fill=ddSecopsSurface, draw=ddSecopsBorder, line width=0.6pt] "
+        rf"({base_macro}, 0) rectangle ({end_macro}, {panel_h:.1f});",
+        rf"  \pgfmathsetmacro{{\secopsTitleX}}{{{base_macro} + 8}}",
+        rf"  \node[anchor=west, inner sep=0pt] at (\secopsTitleX, {panel_h - 11.0:.1f}) "
+        rf"{{\sffamily\bfseries\fontsize{{7.8}}{{9.0}}\selectfont\color{{ddSecopsText}}{_latex_escape(title)}}};",
+    ])
+    ly = panel_h - 23.5
+    for dx, color_name, lbl in legend_items:
+        _emit_legend_item(lines, base_macro, dx, ly, color_name, lbl)
+
+
+def _build_charts_tikz(groups: List[GroupMetrics], ttf_groups: List[GroupMetrics]) -> List[str]:
+    """Build TikZ block for the Open/Closed and Time-to-Fix horizontal chart panels."""
+    two_panels = bool(ttf_groups)
+    n_rows = max(len(groups), len(ttf_groups))
+    panel_h = 38.0 + n_rows * 16.5
+    max_lbl = 18 if two_panels else 30
+
+    lines: List[str] = [
+        r"\noindent\begin{tikzpicture}[x=1pt, y=1pt]",
+        r"  \pgfmathsetmacro{\secopsW}{\linewidth - 0.8}",
+        r"  \pgfmathsetmacro{\secopsGap}{7}",
+        (
+            r"  \pgfmathsetmacro{\secopsPanelW}{(\secopsW - \secopsGap)/2}"
+            if two_panels
+            else r"  \pgfmathsetmacro{\secopsPanelW}{\secopsW}"
+        ),
+        r"  \pgfmathsetmacro{\secopsInnerW}{\secopsPanelW - 16}",
+        r"  \pgfmathsetmacro{\secopsLblW}{min(115, 0.295*\secopsInnerW)}",
+        r"  \pgfmathsetmacro{\secopsStatW}{min(95, 0.295*\secopsInnerW)}",
+        r"  \pgfmathsetmacro{\secopsBarW}{\secopsInnerW - \secopsLblW - \secopsStatW - 9}",
+        # Left panel: Open vs. Closed
+        r"  \pgfmathsetmacro{\secopsPX}{0}",
+        r"  \pgfmathsetmacro{\secopsPXEnd}{\secopsPanelW}",
+        r"  \pgfmathsetmacro{\secopsBarStart}{\secopsPX + 8 + \secopsLblW + 4}",
+        r"  \pgfmathsetmacro{\secopsBarEnd}{\secopsBarStart + \secopsBarW}",
+        r"  \pgfmathsetmacro{\secopsStatX}{\secopsPXEnd - 8}",
+    ]
+    _emit_panel_header(
+        lines,
+        r"\secopsPX",
+        r"\secopsPXEnd",
+        panel_h,
+        "Open vs. Closed by Group",
+        [(8.0, "ddSecopsSuccess", "Closed"), (44.0, "ddSecopsWarning", "Open"), (76.0, "ddSecopsDanger", "Overdue")],
+    )
+
+    max_total = max((g.total for g in groups), default=1) or 1
+    for idx, gm in enumerate(groups):
+        row_c = panel_h - 40.0 - idx * 16.5
+        bar_b = row_c - 4.5
+        bar_t = row_c + 4.5
+        lbl = _truncate_label(gm.name, max_lbl)
+        stat_txt = f"{gm.closed_count}/{gm.total} closed ({round(gm.closed_ratio * 100)}%)"
+        lines.extend([
+            rf"  \node[anchor=west, inner sep=0pt] at (\secopsTitleX, {row_c:.1f}) "
+            rf"{{\sffamily\fontsize{{6.1}}{{7.2}}\selectfont\color{{ddSecopsText}}{_latex_escape(lbl)}}};",
+            rf"  \fill[rounded corners=1.5pt, fill=ddSecopsTrack] "
+            rf"(\secopsBarStart, {bar_b:.1f}) rectangle (\secopsBarEnd, {bar_t:.1f});",
+        ])
+
+        non_overdue_open = max(0, gm.open_count - gm.overdue_count)
+        segs = (
+            (gm.closed_count / max_total, "ddSecopsSuccess"),
+            (non_overdue_open / max_total, "ddSecopsWarning"),
+            (gm.overdue_count / max_total, "ddSecopsDanger"),
+        )
+        if any(frac > 0 for frac, _ in segs):
+            lines.extend([
+                r"  \begin{scope}",
+                rf"    \clip[rounded corners=1.5pt] (\secopsBarStart, {bar_b:.1f}) rectangle (\secopsBarEnd, {bar_t:.1f});",
+            ])
+            cur_frac = 0.0
+            for frac, color_name in segs:
+                if frac <= 0:
+                    continue
+                next_frac = min(1.0, cur_frac + frac)
+                lines.extend([
+                    rf"    \pgfmathsetmacro{{\secopsSegA}}{{\secopsBarStart + {cur_frac:.4f}*\secopsBarW}}",
+                    rf"    \pgfmathsetmacro{{\secopsSegB}}{{\secopsBarStart + {next_frac:.4f}*\secopsBarW}}",
+                    rf"    \fill[{color_name}] (\secopsSegA, {bar_b:.1f}) rectangle (\secopsSegB, {bar_t:.1f});",
+                ])
+                cur_frac = next_frac
+            lines.append(r"  \end{scope}")
+
+        lines.append(
+            rf"  \node[anchor=east, inner sep=0pt] at (\secopsStatX, {row_c:.1f}) "
+            rf"{{\sffamily\fontsize{{5.6}}{{6.8}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(stat_txt)}}};"
+        )
+
+    if two_panels:
+        lines.extend([
+            r"  \pgfmathsetmacro{\secopsPX}{\secopsPanelW + \secopsGap}",
+            r"  \pgfmathsetmacro{\secopsPXEnd}{\secopsPX + \secopsPanelW}",
+            r"  \pgfmathsetmacro{\secopsBarStart}{\secopsPX + 8 + \secopsLblW + 4}",
+            r"  \pgfmathsetmacro{\secopsBarEnd}{\secopsBarStart + \secopsBarW}",
+            r"  \pgfmathsetmacro{\secopsStatX}{\secopsPXEnd - 8}",
+        ])
+        _emit_panel_header(
+            lines,
+            r"\secopsPX",
+            r"\secopsPXEnd",
+            panel_h,
+            "Time-to-Fix (Days)",
+            [(8.0, "ddSecopsPrimary", "Mean"), (42.0, "ddSecopsInfo", "Median")],
+        )
+        max_days = max((g.ttf_avg_days or 0.0 for g in ttf_groups), default=1.0)
+        max_days = max(max_days, max((g.ttf_median_days or 0.0 for g in ttf_groups), default=1.0), 1.0)
+        for idx, gm in enumerate(ttf_groups):
+            row_c = panel_h - 40.0 - idx * 16.5
+            bar_b = row_c - 5.2
+            bar_t = row_c + 5.2
+            lbl = _truncate_label(gm.name, max_lbl)
+            avg_d = gm.ttf_avg_days or 0.0
+            med_d = gm.ttf_median_days or 0.0
+            avg_frac = avg_d / max_days if avg_d > 0 else 0.0
+            med_frac = med_d / max_days if med_d > 0 else 0.0
+            stat_txt = f"avg {_fmt_days(avg_d)} / med {_fmt_days(med_d)}"
+            lines.extend([
+                rf"  \node[anchor=west, inner sep=0pt] at (\secopsTitleX, {row_c:.1f}) "
+                rf"{{\sffamily\fontsize{{6.1}}{{7.2}}\selectfont\color{{ddSecopsText}}{_latex_escape(lbl)}}};",
+                rf"  \fill[rounded corners=1.5pt, fill=ddSecopsTrack] "
+                rf"(\secopsBarStart, {bar_b:.1f}) rectangle (\secopsBarEnd, {bar_t:.1f});",
+                r"  \begin{scope}",
+                rf"    \clip[rounded corners=1.5pt] (\secopsBarStart, {bar_b:.1f}) rectangle (\secopsBarEnd, {bar_t:.1f});",
+                rf"    \pgfmathsetmacro{{\secopsTmpW}}{{max(2.2, min(\secopsBarW, {avg_frac:.4f}*\secopsBarW))}}",
+                r"    \pgfmathsetmacro{\secopsSegB}{\secopsBarStart + \secopsTmpW}",
+                rf"    \fill[ddSecopsPrimary] (\secopsBarStart, {row_c + 0.5:.1f}) rectangle (\secopsSegB, {row_c + 4.3:.1f});",
+                rf"    \pgfmathsetmacro{{\secopsTmpW}}{{max(2.2, min(\secopsBarW, {med_frac:.4f}*\secopsBarW))}}",
+                r"    \pgfmathsetmacro{\secopsSegB}{\secopsBarStart + \secopsTmpW}",
+                rf"    \fill[ddSecopsInfo] (\secopsBarStart, {row_c - 4.3:.1f}) rectangle (\secopsSegB, {row_c - 0.5:.1f});",
+                r"  \end{scope}",
+                rf"  \node[anchor=east, inner sep=0pt] at (\secopsStatX, {row_c:.1f}) "
+                rf"{{\sffamily\fontsize{{5.6}}{{6.8}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(stat_txt)}}};",
+            ])
+
+    lines.append(r"\end{tikzpicture}\par\vspace{6pt}")
+    return lines
+
+
+def render_summary_dashboard_latex(
+    metrics: SummaryMetrics,
+    palette_ctx: Dict[str, Any],
+    *,
+    title: str = "",
+) -> str:
+    """Render title, 4 rounded KPI cards, and vector chart panels as TikZ LaTeX."""
+    _ = palette_ctx  # Colors are bound cleanly via preamble \definecolor declarations.
+    lines: List[str] = []
+    if title:
+        lines.extend([
+            r"\par\vspace{6pt}\noindent",
+            rf"{{\sffamily\bfseries\color{{ddSecopsText}}\large {_latex_escape(title)}}}\par\nopagebreak\vspace{{5pt}}%",
+        ])
+    else:
+        lines.append(r"\par\vspace{4pt}")
+
+    ttf_groups = [g for g in metrics.groups if g.ttf_avg_days is not None]
+    lines.extend(_emit_kpi_cards_tikz(metrics.overall, has_charts=bool(metrics.groups) and len(metrics.groups) <= 10))
+    if metrics.groups:
+        lines.extend(_build_charts_tikz(metrics.groups, ttf_groups))
+    return "\n".join(lines)
+
+
 def render_summary_latex(
     metrics: SummaryMetrics,
     palette_ctx: Dict[str, Any],
     *,
     title: str = "",
 ) -> str:
-    """Render summary metrics as pure LaTeX tables compatible with ``doxtr-pdf-theme-core``."""
-    ov = metrics.overall
-    closed_pct = f"{round(ov.closed_ratio * 100)}\\%"
-    lines: List[str] = ["\\begin{quote}"]
-    if title:
-        lines.append(f"\\textbf{{{_latex_escape(title)}}}\\\\[4pt]")
-
-    lines.extend([
-        r"\begin{tabular}{llll}",
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Total Exposures} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Open (Overdue / Unplanned)} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Closed (Ratio)} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Mean / Median TTF} \\",
-        f"{ov.total} ({ov.implied_count} implied) & "
-        f"{ov.open_count} ({ov.overdue_count} overdue / {ov.unplanned_count} unplanned) & "
-        f"{ov.closed_count} ({closed_pct}) & "
-        f"{_latex_escape(_fmt_days(ov.ttf_avg_days))} / {_latex_escape(_fmt_days(ov.ttf_median_days))} \\\\",
-        r"\end{tabular}",
-    ])
+    """Render TikZ dashboard (KPI cards + charts) and summary breakdown table in LaTeX."""
+    lines: List[str] = [render_summary_dashboard_latex(metrics, palette_ctx, title=title)]
 
     if metrics.groups:
         lines.extend([
-            r"\vspace{6pt}",
-            "",
-            r"\begin{tabular}{lrrrrrrrr}",
+            r"\noindent\begin{tabular}{lrrrrrrrr}",
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Group} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Total} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Open} & "
@@ -357,10 +587,63 @@ def render_summary_latex(
                 f"{gm.unplanned_count} & {_latex_escape(_fmt_days(gm.ttf_avg_days))} & "
                 f"{_latex_escape(_fmt_days(gm.ttf_median_days))} \\\\"
             )
-        lines.append(r"\end{tabular}")
+        lines.append(r"\end{tabular}\par\vspace{6pt}")
 
-    lines.append("\\end{quote}")
     return "\n".join(lines)
+
+
+def build_summary_breakdown_table_node(metrics: SummaryMetrics) -> Optional[nodes.table]:
+    """Build the 10-column group breakdown ``nodes.table`` (or ``None`` if no groups)."""
+    if not metrics.groups:
+        return None
+    headers = (
+        "Group",
+        "Total",
+        "Open",
+        "Closed",
+        "Implied",
+        "Overdue",
+        "Unplanned",
+        "Mean TTF",
+        "Median TTF",
+        "Active Mean",
+    )
+    tbl = nodes.table(classes=["doxtr-secops-table", "doxtr-secops-summary-docutils-table"])
+    tg = nodes.tgroup(cols=len(headers))
+    tbl += tg
+    for _ in headers:
+        tg += nodes.colspec(colwidth=10)
+    thead = nodes.thead()
+    hr = nodes.row()
+    for h in headers:
+        e = nodes.entry()
+        e += nodes.paragraph("", h)
+        hr += e
+    thead += hr
+    tg += thead
+
+    tbody = nodes.tbody()
+    for gm in metrics.groups:
+        r = nodes.row()
+        cells = (
+            gm.name,
+            str(gm.total),
+            str(gm.open_count),
+            f"{gm.closed_count} ({round(gm.closed_ratio * 100)}%)",
+            str(gm.implied_count),
+            str(gm.overdue_count),
+            str(gm.unplanned_count),
+            _fmt_days(gm.ttf_avg_days),
+            _fmt_days(gm.ttf_median_days),
+            _fmt_days(gm.active_ttf_avg_days),
+        )
+        for c in cells:
+            e = nodes.entry()
+            e += nodes.paragraph("", c)
+            r += e
+        tbody += r
+    tg += tbody
+    return tbl
 
 
 def build_summary_docutils_nodes(
@@ -404,54 +687,8 @@ def build_summary_docutils_nodes(
     kpi_tg += kpi_body
     out.append(kpi_tbl)
 
-    if metrics.groups:
-        headers = (
-            "Group",
-            "Total",
-            "Open",
-            "Closed",
-            "Implied",
-            "Overdue",
-            "Unplanned",
-            "Mean TTF",
-            "Median TTF",
-            "Active Mean",
-        )
-        tbl = nodes.table(classes=["doxtr-secops-table", "doxtr-secops-summary-docutils-table"])
-        tg = nodes.tgroup(cols=len(headers))
-        tbl += tg
-        for _ in headers:
-            tg += nodes.colspec(colwidth=10)
-        thead = nodes.thead()
-        hr = nodes.row()
-        for h in headers:
-            e = nodes.entry()
-            e += nodes.paragraph("", h)
-            hr += e
-        thead += hr
-        tg += thead
-
-        tbody = nodes.tbody()
-        for gm in metrics.groups:
-            r = nodes.row()
-            cells = (
-                gm.name,
-                str(gm.total),
-                str(gm.open_count),
-                f"{gm.closed_count} ({round(gm.closed_ratio * 100)}%)",
-                str(gm.implied_count),
-                str(gm.overdue_count),
-                str(gm.unplanned_count),
-                _fmt_days(gm.ttf_avg_days),
-                _fmt_days(gm.ttf_median_days),
-                _fmt_days(gm.active_ttf_avg_days),
-            )
-            for c in cells:
-                e = nodes.entry()
-                e += nodes.paragraph("", c)
-                r += e
-            tbody += r
-        tg += tbody
-        out.append(tbl)
+    breakdown_tbl = build_summary_breakdown_table_node(metrics)
+    if breakdown_tbl is not None:
+        out.append(breakdown_tbl)
 
     return out

@@ -105,10 +105,20 @@ def test_summary_and_timeline_outputs_are_xml_and_latex_safe(tmp_path: Path):
     assert "var(--dd-surface" in html_tl
     assert "doxtr-secops-swatch-closed" in html_tl
 
-    # LaTeX special character escaping check
+    # LaTeX boxed TikZ dashboard + special character escaping check
     latex_sum = render_summary_latex(metrics, pal_ctx, title="100% Edge & Test")
     assert r"Edge \& Routing" in latex_sum
     assert r"100\%" in latex_sum
+    assert r"\begin{tikzpicture}" in latex_sum
+    assert "ddSecopsSurface" in latex_sum
+    assert "ddSecopsTrack" in latex_sum
+    assert "ddSecopsBorder" in latex_sum
+    assert "TOTAL EXPOSURES" in latex_sum
+    assert "MEAN / MEDIAN TTF" in latex_sum
+    assert "Open vs. Closed by Group" in latex_sum
+    assert "Time-to-Fix (Days)" in latex_sum
+    assert "Active mean" in latex_sum
+    assert "open KEV" in latex_sum
 
     latex_tl = render_timeline_latex(ds.exposures, title="Timeline_100%")
     assert r"Timeline\_100\%" in latex_tl
@@ -116,3 +126,61 @@ def test_summary_and_timeline_outputs_are_xml_and_latex_safe(tmp_path: Path):
     # Docutils fallback checks
     assert len(build_summary_docutils_nodes(metrics, title="Doc Summary")) == 3
     assert len(build_timeline_docutils_nodes(ds.exposures, title="Doc Timeline")) == 2
+
+
+def test_summary_dashboard_latex_edge_cases():
+    from doxtr_secops.model import GroupMetrics, SummaryMetrics
+    from doxtr_secops.renderers.summary import render_summary_dashboard_latex
+
+    pal_ctx = resolve_palette_context(object())
+
+    # Open-only groups (no closed TTF -> single chart panel, --- fallback)
+    metrics_no_ttf = SummaryMetrics(
+        overall=GroupMetrics(
+            name="overall",
+            total=2,
+            open_count=2,
+            closed_count=0,
+            implied_count=1,
+            overdue_count=1,
+            unplanned_count=2,
+            kev_open_count=1,
+        ),
+        groups=[
+            GroupMetrics(
+                name="Platform",
+                total=2,
+                open_count=2,
+                closed_count=0,
+                implied_count=1,
+                overdue_count=1,
+                unplanned_count=2,
+            )
+        ],
+        group_by="team",
+    )
+    tex_single = render_summary_dashboard_latex(metrics_no_ttf, pal_ctx, title="No TTF")
+    assert "Open vs. Closed by Group" in tex_single
+    assert "Time-to-Fix (Days)" not in tex_single
+    assert "--- / ---" in tex_single
+
+    # Empty groups -> KPI cards only, no chart picture
+    metrics_empty = SummaryMetrics(
+        overall=GroupMetrics(name="overall", total=0, open_count=0, closed_count=0),
+        groups=[],
+        group_by="team",
+    )
+    tex_empty = render_summary_dashboard_latex(metrics_empty, pal_ctx)
+    assert tex_empty.count(r"\begin{tikzpicture}") == 1
+
+    # Theme track fallback differs from surface when surface_alt == surface
+    class _Cfg:
+        extensions = ["doxtr_theme_core"]
+        doxtr_resolved_semantic_palette = {
+            "surface": "#F8FAFC",
+            "surface_alt": "#F8FAFC",
+            "border": "#CBD5E1",
+        }
+
+    ctx = resolve_palette_context(_Cfg())
+    assert ctx["track"] != "#F8FAFC"

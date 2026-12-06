@@ -114,6 +114,7 @@ def test_html_builder(tmp_path: Path):
 
 
 def test_latex_builder_light_and_dark(tmp_path: Path):
+    surface_defs = {}
     for mode, dark_flag in (("light", "False"), ("dark", "True")):
         sub = tmp_path / mode
         src = _create_sphinx_project(
@@ -129,14 +130,25 @@ def test_latex_builder_light_and_dark(tmp_path: Path):
             app.build()
             assert app.statuscode == 0
             tex = next((out / "latex").glob("*.tex")).read_text(encoding="utf-8")
+            assert r"\usepackage{tikz}" in tex
             assert "ddSecopsSummaryBg" in tex
+            assert "ddSecopsSurface" in tex
+            assert "ddSecopsTrack" in tex
+            assert r"\begin{tikzpicture}" in tex
+            assert "Open vs. Closed by Group" in tex
+            assert "Time-to-Fix (Days)" in tex
             assert r"\doxtrSecopsCellColor{ddSecopsToneDanger}" in tex
             assert r"\sphinxstyletheadfamily \doxtrSecopsCellColor" not in tex
             assert r"\doxtrSecopsCellColor" in tex
             assert "Customer Gateway" in tex
             assert r"\begin{longtable}" in tex or r"\begin{tabulary}" in tex
+            for line in tex.splitlines():
+                if r"\definecolor{ddSecopsSurface}" in line:
+                    surface_defs[mode] = line
+                    break
         finally:
             app.cleanup()
+    assert surface_defs["light"] != surface_defs["dark"]
 
 
 def test_docutils_summary_and_timeline_headers_preserve_theme_styling():

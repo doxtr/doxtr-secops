@@ -9,7 +9,9 @@ from sphinx.transforms.post_transforms import SphinxPostTransform
 
 from ..nodes import secops_summary_node, secops_timeline_svg_node
 from ..renderers.summary import (
+    build_summary_breakdown_table_node,
     build_summary_docutils_nodes,
+    render_summary_dashboard_latex,
     render_summary_latex,
 )
 from ..renderers.timeline import (
@@ -22,16 +24,34 @@ _LATEX_PREAMBLE_MARKER = "%% DOXTR_SECOPS_COLORS_V1"
 
 
 def build_latex_preamble_snippet(config: Any) -> str:
-    """Return LaTeX ``\\definecolor`` definitions + trial-safe ``\\doxtrSecopsCellColor``."""
+    """Return LaTeX TikZ package load, dashboard ``\\definecolor`` map, and ``\\doxtrSecopsCellColor``."""
     ctx = resolve_palette_context(config)
+    pal = ctx["palette"]
     tones = ctx["tones"]
     summary_bg = ctx["summary_bg"]
+    track = ctx["track"]
+
+    dashboard_colors = (
+        ("ddSecopsSummaryBg", summary_bg),
+        ("ddSecopsSurface", pal.get("surface", "#F8FAFC")),
+        ("ddSecopsTrack", track),
+        ("ddSecopsBorder", pal.get("border", "#CBD5E1")),
+        ("ddSecopsText", pal.get("text", "#0F172A")),
+        ("ddSecopsMuted", pal.get("text_muted", "#475569")),
+        ("ddSecopsPrimary", pal.get("primary", "#183060")),
+        ("ddSecopsInfo", pal.get("info", "#0284C7")),
+        ("ddSecopsSuccess", pal.get("success", "#15803D")),
+        ("ddSecopsWarning", pal.get("warning", "#D97706")),
+        ("ddSecopsDanger", pal.get("danger", "#DC2626")),
+    )
 
     lines = [
         _LATEX_PREAMBLE_MARKER,
+        r"\usepackage{tikz}",
         r"\makeatletter",
-        rf"\definecolor{{ddSecopsSummaryBg}}{{rgb}}{{{hex_to_latex_rgb(summary_bg)}}}",
     ]
+    for macro_name, hex_val in dashboard_colors:
+        lines.append(rf"\definecolor{{{macro_name}}}{{rgb}}{{{hex_to_latex_rgb(hex_val)}}}")
     for tone_name, hex_val in sorted(tones.items()):
         macro_name = f"ddSecopsTone{tone_name.capitalize()}"
         lines.append(rf"\definecolor{{{macro_name}}}{{rgb}}{{{hex_to_latex_rgb(hex_val)}}}")
@@ -109,12 +129,18 @@ class SecopsLatexPostTransform(SphinxPostTransform):
 
     def run(self, **kwargs: Any) -> None:
         register_latex_preamble(None, self.config)
+        palette_ctx = resolve_palette_context(self.config)
 
         for sum_node in list(self.document.findall(secops_summary_node)):
-            replacement = build_summary_docutils_nodes(
+            dashboard_latex = render_summary_dashboard_latex(
                 sum_node["metrics"],
+                palette_ctx,
                 title=sum_node.get("title", ""),
             )
+            replacement: list[nodes.Node] = [nodes.raw("", dashboard_latex, format="latex")]
+            breakdown_tbl = build_summary_breakdown_table_node(sum_node["metrics"])
+            if breakdown_tbl is not None:
+                replacement.append(breakdown_tbl)
             sum_node.replace_self(replacement)
 
         for tl_node in list(self.document.findall(secops_timeline_svg_node)):

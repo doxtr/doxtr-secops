@@ -87,7 +87,7 @@ def is_theme_core_active(config: Any) -> bool:
 
 
 def resolve_palette_context(config: Any) -> Dict[str, Any]:
-    """Return resolved ``{"dark": bool, "palette": dict, "tones": dict, "summary_bg": str}``."""
+    """Return resolved ``{"dark": bool, "palette": dict, "tones": dict, "summary_bg": str, "track": str}``."""
     dark_active = False
     palette: Dict[str, str] = dict(_DEFAULT_LIGHT_PALETTE)
 
@@ -103,22 +103,28 @@ def resolve_palette_context(config: Any) -> Dict[str, Any]:
             except Exception:
                 continue
 
+        user_pal = getattr(config, "doxtr_semantic_palette", None)
+        resolved = getattr(config, "doxtr_resolved_semantic_palette", None)
+        active_pal = getattr(config, "doxtr_active_semantic_palette", None)
+
         if dark_ctx and dark_ctx.get("active"):
             dark_active = True
             palette = dict(_DEFAULT_DARK_PALETTE)
+            if isinstance(user_pal, dict) and isinstance(user_pal.get("dark"), dict):
+                palette.update({k: str(v) for k, v in user_pal["dark"].items() if isinstance(v, str)})
+            if isinstance(resolved, dict) and isinstance(resolved.get("dark"), dict):
+                palette.update({k: str(v) for k, v in resolved["dark"].items() if isinstance(v, str)})
             ctx_pal = dark_ctx.get("palette")
-            if isinstance(ctx_pal, dict):
+            if isinstance(ctx_pal, dict) and ctx_pal:
                 palette.update({k: str(v) for k, v in ctx_pal.items() if isinstance(v, str)})
+            elif isinstance(active_pal, dict) and active_pal:
+                palette.update(
+                    {k: str(v) for k, v in active_pal.items() if k != "dark" and isinstance(v, str)}
+                )
         else:
-            resolved = getattr(config, "doxtr_resolved_semantic_palette", None)
-            if isinstance(resolved, dict) and resolved:
-                for k, v in resolved.items():
-                    if k != "dark" and isinstance(v, str):
-                        palette[k] = v
-            else:
-                user_pal = getattr(config, "doxtr_semantic_palette", None)
-                if isinstance(user_pal, dict):
-                    for k, v in user_pal.items():
+            for layer in (user_pal, resolved, active_pal):
+                if isinstance(layer, dict) and layer:
+                    for k, v in layer.items():
                         if k != "dark" and isinstance(v, str):
                             palette[k] = v
 
@@ -134,11 +140,20 @@ def resolve_palette_context(config: Any) -> Dict[str, Any]:
     if dark_active and summary_bg == "#EEF2F7":
         summary_bg = blend_hex(palette["primary"], page, summary_alpha)
 
+    surface_hex = palette.get("surface", "#2D2D2D" if dark_active else "#F8FAFC")
+    surface_alt_hex = palette.get("surface_alt", "")
+    if not surface_alt_hex or surface_alt_hex.strip().upper() == surface_hex.strip().upper():
+        border_hex = palette.get("border", "#454545" if dark_active else "#CBD5E1")
+        track = blend_hex(border_hex, surface_hex, 0.30)
+    else:
+        track = surface_alt_hex
+
     return {
         "dark": dark_active,
         "palette": palette,
         "tones": tones,
         "summary_bg": summary_bg,
+        "track": track,
     }
 
 
