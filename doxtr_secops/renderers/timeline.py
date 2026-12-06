@@ -6,6 +6,7 @@ import copy
 import datetime
 import hashlib
 import html
+import inspect
 import os
 import warnings
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -270,6 +271,10 @@ def build_roadmap_puml_nodes(
     bname = getattr(builder, "name", "") or ""
     raw_scheme = str(getattr(env.config, "doxtr_color_scheme", "auto") or "auto").strip().lower()
     is_dark_forced = raw_scheme == "dark" or bool(getattr(env.config, "doxtr_dark_mode", False))
+    supports_force_dark = (
+        "force_dark" in inspect.signature(get_effective_style).parameters
+        and "force_dark" in inspect.signature(ColorResolver.from_config).parameters
+    )
     epub_auto_dual = (
         bname.lower().startswith("epub")
         and hasattr(env.config, "doxtr_epub_dark_images")
@@ -277,6 +282,7 @@ def build_roadmap_puml_nodes(
         and raw_scheme == "auto"
         and not is_dark_forced
         and _theme_core_loaded(env.config)
+        and supports_force_dark
     )
 
     if epub_auto_dual:

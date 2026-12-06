@@ -38,7 +38,7 @@ from .nodes import secops_summary_node, secops_timeline_svg_node
 from .renderers.summary import build_summary_docutils_nodes
 from .renderers.timeline import build_timeline_docutils_nodes
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 logger = logging.getLogger(__name__)
 

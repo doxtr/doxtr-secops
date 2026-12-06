@@ -290,6 +290,43 @@ def test_roadmap_plantuml_timeline_node(tmp_path: Path):
             app.cleanup()
 
 
+def test_roadmap_puml_epub_compatible_with_roadmap_0_3_0(tmp_path: Path, monkeypatch):
+    import doxtr_roadmap.color_resolver as cr_mod
+    import doxtr_roadmap.theme_adapter as ta_mod
+
+    orig_get_style = ta_mod.get_effective_style
+    orig_from_config = cr_mod.ColorResolver.from_config
+
+    def _legacy_get_style(config):
+        return orig_get_style(config)
+
+    @classmethod
+    def _legacy_from_config(cls, config, frame_delta):
+        return orig_from_config(config, frame_delta)
+
+    monkeypatch.setattr(ta_mod, "get_effective_style", _legacy_get_style)
+    monkeypatch.setattr(cr_mod.ColorResolver, "from_config", _legacy_from_config)
+
+    src = _create_sphinx_project(
+        tmp_path,
+        extra_conf=(
+            'extensions = ["doxtr_theme_core", "doxtr_epub_theme_core", '
+            '"sphinxcontrib.plantuml", "doxtr_roadmap", "doxtr_secops"]\n'
+            'doxtr_color_scheme = "auto"\n'
+            "doxtr_epub_dark_images = True\n"
+            "doxtr_roadmap_require_plantuml_version = False\n"
+        ),
+        extra_rst=".. secops-timeline:: EPUB Legacy Roadmap\n   :renderer: plantuml\n   :group-by: pi\n",
+    )
+    out = tmp_path / "out_epub_legacy"
+    app = SphinxTestApp(buildername="epub", srcdir=src, builddir=out)
+    try:
+        app.build()
+        assert app.statuscode == 0
+    finally:
+        app.cleanup()
+
+
 def test_strict_mode_fails_on_validation_issue(tmp_path: Path):
     src = _create_sphinx_project(
         tmp_path,
