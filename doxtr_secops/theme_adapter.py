@@ -69,7 +69,7 @@ def hex_to_latex_rgb(hex_color: str) -> str:
 
 
 def is_theme_core_active(config: Any) -> bool:
-    """Return ``True`` when ``doxtr_theme_core`` or ``doxtr_pdf_theme_core`` is active."""
+    """Return ``True`` when ``doxtr_theme_core`` or ``doxtr_pdf_layout_core`` is active."""
     raw = getattr(config, "doxtr_secops_use_theme_core", "auto")
     if isinstance(raw, str):
         if raw.lower() in ("false", "0", "off"):
@@ -80,7 +80,7 @@ def is_theme_core_active(config: Any) -> bool:
         return False
 
     exts = getattr(config, "extensions", None) or []
-    if "doxtr_theme_core" in exts or "doxtr_pdf_theme_core" in exts:
+    if "doxtr_theme_core" in exts or "doxtr_pdf_layout_core" in exts:
         return True
     marker = getattr(config, "doxtr_dark_mode_strategy_resolved", None)
     return isinstance(marker, str) and bool(marker)
@@ -93,7 +93,7 @@ def resolve_palette_context(config: Any) -> Dict[str, Any]:
 
     if is_theme_core_active(config):
         dark_ctx = None
-        for mod_name in ("doxtr_theme_core", "doxtr_pdf_theme_core"):
+        for mod_name in ("doxtr_theme_core", "doxtr_pdf_layout_core"):
             try:
                 mod = __import__(mod_name, fromlist=["get_dark_mode_context"])
                 getter = getattr(mod, "get_dark_mode_context", None)

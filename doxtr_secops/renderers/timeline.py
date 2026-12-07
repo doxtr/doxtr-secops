@@ -189,7 +189,7 @@ def _construct_plantuml_node(env: Any, puml_string: str, title: str) -> Tuple[An
 def _mark_dark_ready(sphinx_app: Any, env: Any, png_name: str, *, epub_skip: bool = False) -> None:
     if sphinx_app is not None:
         try:
-            from doxtr_pdf_theme_core import mark_image_dark_ready
+            from doxtr_pdf_layout_core import mark_image_dark_ready
             mark_image_dark_ready(sphinx_app, png_name)
         except Exception:
             pass

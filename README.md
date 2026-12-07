@@ -14,7 +14,7 @@ Multi-team security advisory, CVE, bug bounty, risk, and incident remediation tr
   - `.. secops-table::`, `.. secops-matrix::`, `.. secops-summary::`, `.. secops-timeline::`
   - `:secops:` inline role for live metrics or item/target references
 - **Build-Time Guardrails**: Detects broken foreign keys, duplicate remediation keys, invalid statuses/dates, inconsistent lifecycle dates, overdue open items, and unplanned open items past grace period (with `:strict:` / `doxtr_secops_strict` CI mode).
-- **Full Doxtr Builder Matrix**: HTML (interactive sort/filter + light/dark `doxtr-theme-core`), LaTeX/PDF (`doxtr-pdf-theme-core`), EPUB (strict XHTML5 + `doxtr-epub-theme-core`), and Confluence (`sphinxcontrib-confluencebuilder`).
+- **Full Doxtr Builder Matrix**: HTML (interactive sort/filter + light/dark `doxtr-theme-core`), LaTeX/PDF (`doxtr-pdf-layout-core`), EPUB (strict XHTML5 + `doxtr-epub-layout-core`), and Confluence (`sphinxcontrib-confluencebuilder`).
 
 ## Quickstart
 

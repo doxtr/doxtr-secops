@@ -120,7 +120,7 @@ def test_latex_builder_light_and_dark(tmp_path: Path):
         src = _create_sphinx_project(
             sub,
             extra_conf=(
-                'extensions = ["doxtr_theme_core", "doxtr_pdf_theme_core", "doxtr_secops"]\n'
+                'extensions = ["doxtr_theme_core", "doxtr_pdf_layout_core", "doxtr_secops"]\n'
                 f"doxtr_dark_mode = {dark_flag}\n"
             ),
         )
@@ -219,7 +219,7 @@ def test_docutils_summary_and_timeline_headers_preserve_theme_styling():
 def test_epub_builder_strict_xml_no_js(tmp_path: Path):
     src = _create_sphinx_project(
         tmp_path,
-        extra_conf='extensions = ["doxtr_theme_core", "doxtr_epub_theme_core", "doxtr_secops"]',
+        extra_conf='extensions = ["doxtr_theme_core", "doxtr_epub_layout_core", "doxtr_secops"]',
     )
     out = tmp_path / "out_epub"
     app = SphinxTestApp(buildername="epub", srcdir=src, builddir=out)
@@ -322,7 +322,7 @@ def test_roadmap_puml_epub_compatible_with_roadmap_0_3_0(tmp_path: Path, monkeyp
     src = _create_sphinx_project(
         tmp_path,
         extra_conf=(
-            'extensions = ["doxtr_theme_core", "doxtr_epub_theme_core", '
+            'extensions = ["doxtr_theme_core", "doxtr_epub_layout_core", '
             '"sphinxcontrib.plantuml", "doxtr_roadmap", "doxtr_secops"]\n'
             'doxtr_color_scheme = "auto"\n'
             "doxtr_epub_dark_images = True\n"

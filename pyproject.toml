@@ -40,9 +40,9 @@ dev = [
     "doxtr-roadmap>=0.3.0",
     "sphinxcontrib-plantuml>=0.9",
     "doxtr-theme-core>=0.5.0",
-    "doxtr-pdf-theme-core>=2.2.0",
-    "doxtr-html-theme-core>=0.5.0",
-    "doxtr-epub-theme-core>=0.4.0",
+    "doxtr-pdf-layout-core>=0.1.0",
+    "doxtr-html-layout-core>=0.1.0",
+    "doxtr-epub-layout-core>=0.1.0",
     "sphinxcontrib-confluencebuilder>=2.0",
 ]
 
