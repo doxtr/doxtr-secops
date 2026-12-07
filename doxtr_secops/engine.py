@@ -6,6 +6,7 @@ import datetime
 import math
 import re
 import statistics
+from dataclasses import replace
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from doxtr_data_core.periods import ResolutionContext, Window
@@ -31,10 +32,32 @@ from .model import (
     ValidationIssue,
 )
 from .periods import resolve_planned_window
+from .scoring import compute_priority, resolve_effective_exposure
+from .taxonomy import (
+    AUTH_BOUNDARIES,
+    COMPENSATING_CONTROLS,
+    EXPLOIT_MATURITIES,
+    EXPOSURE_RANK,
+    EXPOSURE_ZONES,
+    REACHABILITIES,
+    TaxonomyConfig,
+    TaxonomyMap,
+    parse_exposure_spec,
+    resolve_auth_boundary,
+    resolve_compensating_control,
+    resolve_exploit_maturity,
+    resolve_exposure_zone,
+    resolve_reachability,
+    sort_exposure_zones,
+)
 from .versions import version_matches_expression
 
 
-def _validate_target(target: TargetRecord, issues: List[ValidationIssue]) -> None:
+def _normalize_and_validate_target(
+    target: TargetRecord,
+    taxonomy: TaxonomyConfig,
+    issues: List[ValidationIssue],
+) -> TargetRecord:
     if not target.team:
         issues.append(
             ValidationIssue(
@@ -46,7 +69,10 @@ def _validate_target(target: TargetRecord, issues: List[ValidationIssue]) -> Non
                 target_id=target.target_id,
             )
         )
-    if not target.environment:
+
+    raw_env = (target.environment or "").strip()
+    norm_env = ""
+    if not raw_env:
         issues.append(
             ValidationIssue(
                 severity="warning",
@@ -57,20 +83,198 @@ def _validate_target(target: TargetRecord, issues: List[ValidationIssue]) -> Non
                 target_id=target.target_id,
             )
         )
-    if target.criticality and target.criticality not in SEVERITIES:
+    else:
+        resolved_env = taxonomy.environment.resolve(raw_env)
+        if resolved_env is None:
+            expected_envs = [
+                taxonomy.environment.label_for(k)
+                for k in taxonomy.environment.canonical_keys()
+            ]
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="invalid_environment",
+                    message=(
+                        f"Target {target.target_id!r} has unrecognized environment {raw_env!r}; "
+                        f"expected one of {expected_envs}."
+                    ),
+                    source=target.source,
+                    row_number=target.row_number,
+                    target_id=target.target_id,
+                )
+            )
+            norm_env = raw_env.lower()
+        else:
+            norm_env = resolved_env
+
+    eff_exposure: Tuple[str, ...] = ()
+    eff_target_exp: Tuple[str, ...] = ()
+    eff_comp_exp: Dict[str, Tuple[str, ...]] = dict(target.component_exposures)
+    if target.raw_exposure:
+        parsed_exp = parse_exposure_spec(target.raw_exposure)
+        eff_exposure = parsed_exp.all_zones
+        eff_target_exp = parsed_exp.target_zones
+        eff_comp_exp = parsed_exp.component_zones
+        for bad_tok in parsed_exp.invalid_tokens:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="invalid_exposure",
+                    message=(
+                        f"Target {target.target_id!r} has unrecognized exposure token {bad_tok!r}; "
+                        f"expected one of {list(EXPOSURE_ZONES)} (optionally 'zone:component')."
+                    ),
+                    source=target.source,
+                    row_number=target.row_number,
+                    target_id=target.target_id,
+                )
+            )
+        if not eff_exposure and not parsed_exp.invalid_tokens:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="missing_target_exposure",
+                    message=f"Target {target.target_id!r} is missing required exposure.",
+                    source=target.source,
+                    row_number=target.row_number,
+                    target_id=target.target_id,
+                )
+            )
+    elif target.exposure:
+        valid_zones: List[str] = []
+        for z in target.exposure:
+            rz = resolve_exposure_zone(z)
+            if rz is None:
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        code="invalid_exposure",
+                        message=(
+                            f"Target {target.target_id!r} has unrecognized exposure token {z!r}; "
+                            f"expected one of {list(EXPOSURE_ZONES)}."
+                        ),
+                        source=target.source,
+                        row_number=target.row_number,
+                        target_id=target.target_id,
+                    )
+                )
+            else:
+                valid_zones.append(rz)
+        eff_exposure = sort_exposure_zones(valid_zones)
+        eff_target_exp = sort_exposure_zones(target.target_exposures or eff_exposure)
+    else:
         issues.append(
             ValidationIssue(
                 severity="warning",
-                code="invalid_criticality",
-                message=f"Target {target.target_id!r} has unrecognized criticality {target.criticality!r}.",
+                code="missing_target_exposure",
+                message=f"Target {target.target_id!r} is missing required exposure.",
                 source=target.source,
                 row_number=target.row_number,
                 target_id=target.target_id,
             )
         )
 
+    raw_crit = (target.criticality or "").strip()
+    norm_crit = ""
+    if not raw_crit:
+        issues.append(
+            ValidationIssue(
+                severity="warning",
+                code="missing_target_criticality",
+                message=f"Target {target.target_id!r} is missing required criticality.",
+                source=target.source,
+                row_number=target.row_number,
+                target_id=target.target_id,
+            )
+        )
+    else:
+        resolved_crit = taxonomy.criticality.resolve(raw_crit)
+        if resolved_crit is None:
+            expected_crits = [
+                taxonomy.criticality.label_for(k)
+                for k in taxonomy.criticality.canonical_keys()
+            ]
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="invalid_criticality",
+                    message=(
+                        f"Target {target.target_id!r} has unrecognized criticality {raw_crit!r}; "
+                        f"expected one of {expected_crits}."
+                    ),
+                    source=target.source,
+                    row_number=target.row_number,
+                    target_id=target.target_id,
+                )
+            )
+            norm_crit = raw_crit.lower()
+        else:
+            norm_crit = resolved_crit
 
-def _validate_item(item: ItemRecord, issues: List[ValidationIssue]) -> None:
+    raw_dc = (target.data_classification or "").strip()
+    norm_dc = ""
+    if raw_dc:
+        resolved_dc = taxonomy.data_classification.resolve(raw_dc)
+        if resolved_dc is None:
+            expected_dcs = [
+                taxonomy.data_classification.label_for(k)
+                for k in taxonomy.data_classification.canonical_keys()
+            ]
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="invalid_data_classification",
+                    message=(
+                        f"Target {target.target_id!r} has unrecognized data_classification {raw_dc!r}; "
+                        f"expected one of {expected_dcs}."
+                    ),
+                    source=target.source,
+                    row_number=target.row_number,
+                    target_id=target.target_id,
+                )
+            )
+            norm_dc = raw_dc.lower()
+        else:
+            norm_dc = resolved_dc
+
+    raw_auth = (target.auth_boundary or "").strip()
+    norm_auth = ""
+    if raw_auth:
+        resolved_auth = resolve_auth_boundary(raw_auth)
+        if resolved_auth is None:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="invalid_auth_boundary",
+                    message=(
+                        f"Target {target.target_id!r} has unrecognized auth_boundary {raw_auth!r}; "
+                        f"expected one of {list(AUTH_BOUNDARIES)}."
+                    ),
+                    source=target.source,
+                    row_number=target.row_number,
+                    target_id=target.target_id,
+                )
+            )
+            norm_auth = raw_auth.lower()
+        else:
+            norm_auth = resolved_auth
+
+    return replace(
+        target,
+        environment=norm_env,
+        exposure=eff_exposure,
+        target_exposures=eff_target_exp,
+        component_exposures=eff_comp_exp,
+        criticality=norm_crit,
+        data_classification=norm_dc,
+        auth_boundary=norm_auth,
+    )
+
+
+def _normalize_and_validate_item(
+    item: ItemRecord,
+    issues: List[ValidationIssue],
+) -> ItemRecord:
     if item.item_type not in ITEM_TYPES:
         issues.append(
             ValidationIssue(
@@ -158,6 +362,29 @@ def _validate_item(item: ItemRecord, issues: List[ValidationIssue]) -> None:
                     item_id=item.item_id,
                 )
             )
+    raw_exploit = (item.exploit_maturity or "").strip()
+    norm_exploit = ""
+    if raw_exploit:
+        resolved_exp = resolve_exploit_maturity(raw_exploit)
+        if resolved_exp is None:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="invalid_exploit_maturity",
+                    message=(
+                        f"Item {item.item_id!r} has unrecognized exploit_maturity {raw_exploit!r}; "
+                        f"expected one of {list(EXPLOIT_MATURITIES)}."
+                    ),
+                    source=item.source,
+                    row_number=item.row_number,
+                    item_id=item.item_id,
+                )
+            )
+            norm_exploit = raw_exploit.lower()
+        else:
+            norm_exploit = resolved_exp
+
+    return replace(item, exploit_maturity=norm_exploit)
 
 
 def _match_target_exposures(
@@ -196,6 +423,8 @@ def _evaluate_exposure(
     period_ctx: Optional[ResolutionContext],
     period_index: Dict[str, Window],
     calendars_configured: bool,
+    taxonomy: TaxonomyConfig,
+    priority_weights: Optional[Dict[str, Any]],
     issues: List[ValidationIssue],
 ) -> ResolvedExposure:
     status = "unpatched" if is_implied or remediation is None else remediation.status
@@ -393,6 +622,30 @@ def _evaluate_exposure(
                     )
                 )
 
+    eff_zones, max_exp, is_inet = resolve_effective_exposure(target, component)
+    eff_ctrl = remediation.compensating_control if remediation else ""
+    eff_reach = remediation.reachability if remediation else ""
+    prio = compute_priority(
+        item=item,
+        target=target,
+        effective_exposure=eff_zones,
+        max_exposure=max_exp,
+        is_internet_facing=is_inet,
+        is_network_bridge=target.is_network_bridge,
+        compensating_control=eff_ctrl,
+        reachability=eff_reach,
+        taxonomy=taxonomy,
+        weights=priority_weights,
+    )
+
+    crit_label = taxonomy.criticality.label_for(target.criticality) if target.criticality else ""
+    env_label = taxonomy.environment.label_for(target.environment) if target.environment else ""
+    dc_label = (
+        taxonomy.data_classification.label_for(target.data_classification)
+        if target.data_classification
+        else ""
+    )
+
     return ResolvedExposure(
         key=key,
         item=item,
@@ -422,6 +675,22 @@ def _evaluate_exposure(
         overdue_reasons=tuple(overdue_reasons),
         is_unplanned=is_unplanned,
         is_unplanned_past_grace=is_unplanned_past_grace,
+        exposure=eff_zones,
+        max_exposure=max_exp,
+        is_internet_facing=is_inet,
+        is_network_bridge=target.is_network_bridge,
+        priority=prio.priority,
+        priority_label=prio.priority_label,
+        priority_score=prio.score,
+        priority_rank=prio.priority_rank,
+        priority_reasons=prio.reasons,
+        criticality_label=crit_label,
+        environment_label=env_label,
+        data_classification_label=dc_label,
+        compensating_control=eff_ctrl,
+        reachability=eff_reach,
+        cvss_network_vector=prio.cvss_network_vector,
+        cvss_zero_click_unauth=prio.cvss_zero_click_unauth,
     )
 
 
@@ -433,22 +702,25 @@ def build_dataset(
     period_ctx: Optional[ResolutionContext] = None,
     period_index: Optional[Dict[str, Window]] = None,
     period_entries: Optional[List[Tuple[str, datetime.date, datetime.date, str]]] = None,
+    taxonomy: Optional[TaxonomyConfig] = None,
+    priority_weights: Optional[Dict[str, Any]] = None,
 ) -> SecopsDataset:
     """Validate records, deduplicate remediations, synthesize implied exposures, and evaluate metrics."""
     eff_today = today or datetime.date.today()
+    eff_taxonomy = taxonomy or TaxonomyConfig.default()
     issues: List[ValidationIssue] = list(loaded.issues)
     p_index = period_index or {}
     calendars_configured = bool(((period_ctx.config if period_ctx else None) or {}).get("period_calendars"))
 
     targets_by_id: Dict[str, TargetRecord] = {}
     for target in loaded.targets:
-        _validate_target(target, issues)
-        targets_by_id[target.target_id] = target
+        norm_target = _normalize_and_validate_target(target, eff_taxonomy, issues)
+        targets_by_id[norm_target.target_id] = norm_target
 
     items_by_id: Dict[str, ItemRecord] = {}
     for item in loaded.items:
-        _validate_item(item, issues)
-        items_by_id[item.item_id] = item
+        norm_item = _normalize_and_validate_item(item, issues)
+        items_by_id[norm_item.item_id] = norm_item
 
     # Validate & deduplicate remediations: key = (item_id, target_id, component.lower())
     deduped_rems: Dict[Tuple[str, str, str], RemediationRecord] = {}
@@ -511,22 +783,69 @@ def build_dataset(
                 )
             )
 
-        rkey = rem.key
+        raw_ctrl = (rem.compensating_control or "").strip()
+        norm_ctrl = ""
+        if raw_ctrl:
+            resolved_ctrl = resolve_compensating_control(raw_ctrl)
+            if resolved_ctrl is None:
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        code="invalid_compensating_control",
+                        message=(
+                            f"Remediation ({rem.item_id}, {rem.target_id}) has unrecognized "
+                            f"compensating_control {raw_ctrl!r}; expected one of {list(COMPENSATING_CONTROLS)}."
+                        ),
+                        source=rem.source,
+                        row_number=rem.row_number,
+                        item_id=rem.item_id,
+                        target_id=rem.target_id,
+                    )
+                )
+                norm_ctrl = raw_ctrl.lower()
+            else:
+                norm_ctrl = resolved_ctrl
+
+        raw_reach = (rem.reachability or "").strip()
+        norm_reach = ""
+        if raw_reach:
+            resolved_reach = resolve_reachability(raw_reach)
+            if resolved_reach is None:
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        code="invalid_reachability",
+                        message=(
+                            f"Remediation ({rem.item_id}, {rem.target_id}) has unrecognized "
+                            f"reachability {raw_reach!r}; expected one of {list(REACHABILITIES)}."
+                        ),
+                        source=rem.source,
+                        row_number=rem.row_number,
+                        item_id=rem.item_id,
+                        target_id=rem.target_id,
+                    )
+                )
+                norm_reach = raw_reach.lower()
+            else:
+                norm_reach = resolved_reach
+
+        norm_rem = replace(rem, compensating_control=norm_ctrl, reachability=norm_reach)
+        rkey = norm_rem.key
         if rkey in deduped_rems:
             issues.append(
                 ValidationIssue(
                     severity="warning",
                     code="duplicate_remediation_key",
                     message=(
-                        f"Duplicate remediation key {rkey!r}; keeping last row (line {rem.row_number})."
+                        f"Duplicate remediation key {rkey!r}; keeping last row (line {norm_rem.row_number})."
                     ),
-                    source=rem.source,
-                    row_number=rem.row_number,
-                    item_id=rem.item_id,
-                    target_id=rem.target_id,
+                    source=norm_rem.source,
+                    row_number=norm_rem.row_number,
+                    item_id=norm_rem.item_id,
+                    target_id=norm_rem.target_id,
                 )
             )
-        deduped_rems[rkey] = rem
+        deduped_rems[rkey] = norm_rem
 
     exposures: List[ResolvedExposure] = []
     covered_target_wide = set()      # (item_id, target_id)
@@ -567,6 +886,8 @@ def build_dataset(
                 period_ctx=period_ctx,
                 period_index=p_index,
                 calendars_configured=calendars_configured,
+                taxonomy=eff_taxonomy,
+                priority_weights=priority_weights,
                 issues=issues,
             )
         )
@@ -606,6 +927,8 @@ def build_dataset(
                         period_ctx=period_ctx,
                         period_index=p_index,
                         calendars_configured=calendars_configured,
+                        taxonomy=eff_taxonomy,
+                        priority_weights=priority_weights,
                         issues=issues,
                     )
                 )
@@ -619,6 +942,7 @@ def build_dataset(
         today=eff_today,
         source_files=loaded.source_files,
         period_entries=list(period_entries or ()),
+        taxonomy=eff_taxonomy,
     )
 
 
@@ -649,6 +973,53 @@ def _matches_token_filter(values: Iterable[str], raw_filter: str) -> bool:
     return True
 
 
+def _matches_taxonomy_filter(
+    canonical_val: str,
+    raw_filter: str,
+    tax_map: TaxonomyMap,
+) -> bool:
+    inc, exc = _split_filter_tokens(raw_filter)
+    canon_low = (canonical_val or "").strip().lower()
+    if not canon_low:
+        return not inc
+    label_low = tax_map.label_for(canon_low).strip().lower()
+    norm_inc = [tax_map.resolve(tok) or tok for tok in inc]
+    norm_exc = [tax_map.resolve(tok) or tok for tok in exc]
+    if norm_exc and (canon_low in norm_exc or label_low in norm_exc):
+        return False
+    if norm_inc:
+        return canon_low in norm_inc or label_low in norm_inc
+    return True
+
+
+def _matches_alias_filter(
+    values: Iterable[str],
+    raw_filter: str,
+    resolver: Callable[[Optional[str]], Optional[str]],
+) -> bool:
+    inc, exc = _split_filter_tokens(raw_filter)
+    norm_vals = [
+        (resolver(v) or v.strip().lower())
+        for v in values
+        if v and v.strip()
+    ]
+    norm_inc = [resolver(tok) or tok for tok in inc]
+    norm_exc = [resolver(tok) or tok for tok in exc]
+    if norm_exc and any(v in norm_exc for v in norm_vals):
+        return False
+    if norm_inc:
+        return any(v in norm_inc for v in norm_vals)
+    return True
+
+
+def _get_filter(flt: Dict[str, Optional[str]], *keys: str) -> Optional[str]:
+    for k in keys:
+        val = flt.get(k)
+        if val is not None and str(val).strip():
+            return str(val)
+    return None
+
+
 def _parse_bool_filter(raw: Optional[str]) -> Optional[bool]:
     if raw is None or not str(raw).strip():
         return None
@@ -660,7 +1031,12 @@ def _parse_bool_filter(raw: Optional[str]) -> Optional[bool]:
     return None
 
 
-def _exposure_query_namespace(exp: ResolvedExposure) -> Dict[str, Any]:
+def _exposure_query_namespace(
+    exp: ResolvedExposure,
+    *,
+    taxonomy: Optional[TaxonomyConfig] = None,
+) -> Dict[str, Any]:
+    tax = taxonomy or TaxonomyConfig.default()
     return {
         "item_id": exp.item.item_id,
         "item_type": exp.item.item_type,
@@ -672,8 +1048,30 @@ def _exposure_query_namespace(exp: ResolvedExposure) -> Dict[str, Any]:
         "team": exp.target.team,
         "department": exp.target.department,
         "environment": exp.target.environment,
+        "environment_label": exp.environment_label,
         "env": exp.target.environment,
+        "exposure": list(exp.exposure),
+        "max_exposure": exp.max_exposure,
+        "is_internet_facing": exp.is_internet_facing,
+        "internet_facing": exp.is_internet_facing,
+        "is_network_bridge": exp.is_network_bridge,
         "criticality": exp.target.criticality,
+        "criticality_label": exp.criticality_label,
+        "criticality_rank": tax.criticality.rank_for(exp.target.criticality),
+        "data_classification": exp.target.data_classification,
+        "data_classification_label": exp.data_classification_label,
+        "auth_boundary": exp.target.auth_boundary,
+        "compliance": list(exp.target.compliance),
+        "exploit_maturity": exp.item.exploit_maturity,
+        "cvss_network_vector": exp.cvss_network_vector,
+        "cvss_zero_click_unauth": exp.cvss_zero_click_unauth,
+        "compensating_control": exp.compensating_control,
+        "reachability": exp.reachability,
+        "priority": exp.priority,
+        "priority_label": exp.priority_label,
+        "priority_score": exp.priority_score,
+        "priority_rank": exp.priority_rank,
+        "priority_reasons": list(exp.priority_reasons),
         "component": exp.component,
         "detected_version": exp.detected_version or "",
         "status": exp.status,
@@ -707,43 +1105,117 @@ def filter_exposures(
     *,
     query_expr: Optional[str] = None,
     custom_functions: Optional[Dict[str, Callable]] = None,
+    taxonomy: Optional[TaxonomyConfig] = None,
 ) -> List[ResolvedExposure]:
     """Filter exposures by directive options and optional restricted AST ``:query:``."""
     flt = filters or {}
-    kev_flag = _parse_bool_filter(flt.get("kev"))
-    overdue_flag = _parse_bool_filter(flt.get("overdue"))
-    implied_flag = _parse_bool_filter(flt.get("implied"))
+    tax = taxonomy or TaxonomyConfig.default()
+
+    kev_flag = _parse_bool_filter(_get_filter(flt, "kev"))
+    overdue_flag = _parse_bool_filter(_get_filter(flt, "overdue"))
+    implied_flag = _parse_bool_filter(_get_filter(flt, "implied"))
+    internet_flag = _parse_bool_filter(
+        _get_filter(flt, "internet_facing", "internet-facing")
+    )
+    bridge_flag = _parse_bool_filter(
+        _get_filter(flt, "bridge", "network_bridge", "is_network_bridge")
+    )
+
+    f_type = _get_filter(flt, "type")
+    f_state = _get_filter(flt, "state")
+    f_team = _get_filter(flt, "team")
+    f_dept = _get_filter(flt, "department")
+    f_env = _get_filter(flt, "env", "environment")
+    f_exposure = _get_filter(flt, "exposure")
+    f_criticality = _get_filter(flt, "criticality")
+    f_priority = _get_filter(flt, "priority")
+    f_data_class = _get_filter(flt, "data_classification", "data-classification")
+    f_auth = _get_filter(flt, "auth_boundary", "auth-boundary")
+    f_compliance = _get_filter(flt, "compliance")
+    f_exploit = _get_filter(flt, "exploit_maturity", "exploit-maturity")
+    f_control = _get_filter(flt, "compensating_control", "compensating-control")
+    f_reachability = _get_filter(flt, "reachability")
+    f_component = _get_filter(flt, "component")
+    f_target = _get_filter(flt, "target")
+    f_severity = _get_filter(flt, "severity")
+    f_pi = _get_filter(flt, "pi")
+    f_sprint = _get_filter(flt, "sprint")
+    f_cve = _get_filter(flt, "cve")
 
     out: List[ResolvedExposure] = []
     for exp in exposures:
-        if flt.get("type") and not _matches_token_filter([exp.item.item_type], flt["type"] or ""):
+        if f_type and not _matches_token_filter([exp.item.item_type], f_type):
             continue
-        if flt.get("state"):
+        if f_state:
             # Matches either bucket ('open'/'closed') OR explicit remediation status
-            if not _matches_token_filter([exp.state_bucket, exp.status], flt["state"] or ""):
+            if not _matches_token_filter([exp.state_bucket, exp.status], f_state):
                 continue
-        if flt.get("team") and not _matches_token_filter([exp.target.team], flt["team"] or ""):
+        if f_team and not _matches_token_filter([exp.target.team], f_team):
             continue
-        if flt.get("department") and not _matches_token_filter([exp.target.department], flt["department"] or ""):
+        if f_dept and not _matches_token_filter([exp.target.department], f_dept):
             continue
-        if flt.get("env") and not _matches_token_filter([exp.target.environment], flt["env"] or ""):
-            continue
-        if flt.get("component"):
-            comp_candidates = [exp.component] + [c.name for c in exp.target.components]
-            if not _matches_token_filter(comp_candidates, flt["component"] or ""):
-                continue
-        if flt.get("target") and not _matches_token_filter(
-            [exp.target.target_id, exp.target.target_name], flt["target"] or ""
+        if f_env and not _matches_taxonomy_filter(
+            exp.target.environment, f_env, tax.environment
         ):
             continue
-        if flt.get("severity") and not _matches_token_filter([exp.item.severity], flt["severity"] or ""):
+        if f_exposure and not _matches_alias_filter(
+            exp.exposure, f_exposure, resolve_exposure_zone
+        ):
             continue
-        if flt.get("pi") and not _matches_token_filter([exp.planned_pi], flt["pi"] or ""):
+        if internet_flag is not None and exp.is_internet_facing != internet_flag:
             continue
-        if flt.get("sprint") and not _matches_token_filter([exp.planned_sprint], flt["sprint"] or ""):
+        if bridge_flag is not None and exp.is_network_bridge != bridge_flag:
             continue
-        if flt.get("cve"):
-            if not _matches_token_filter(list(exp.item.cve_ids) + [exp.item.item_id], flt["cve"] or ""):
+        if f_criticality and not _matches_taxonomy_filter(
+            exp.target.criticality, f_criticality, tax.criticality
+        ):
+            continue
+        if f_priority and not _matches_taxonomy_filter(
+            exp.priority, f_priority, tax.priority
+        ):
+            continue
+        if f_data_class and not _matches_taxonomy_filter(
+            exp.target.data_classification, f_data_class, tax.data_classification
+        ):
+            continue
+        if f_auth and not _matches_alias_filter(
+            [exp.target.auth_boundary], f_auth, resolve_auth_boundary
+        ):
+            continue
+        if f_compliance and not _matches_token_filter(
+            exp.target.compliance, f_compliance
+        ):
+            continue
+        if f_exploit and not _matches_alias_filter(
+            [exp.item.exploit_maturity], f_exploit, resolve_exploit_maturity
+        ):
+            continue
+        if f_control and not _matches_alias_filter(
+            [exp.compensating_control], f_control, resolve_compensating_control
+        ):
+            continue
+        if f_reachability and not _matches_alias_filter(
+            [exp.reachability], f_reachability, resolve_reachability
+        ):
+            continue
+        if f_component:
+            comp_candidates = [exp.component] + [c.name for c in exp.target.components]
+            if not _matches_token_filter(comp_candidates, f_component):
+                continue
+        if f_target and not _matches_token_filter(
+            [exp.target.target_id, exp.target.target_name], f_target
+        ):
+            continue
+        if f_severity and not _matches_token_filter([exp.item.severity], f_severity):
+            continue
+        if f_pi and not _matches_token_filter([exp.planned_pi], f_pi):
+            continue
+        if f_sprint and not _matches_token_filter([exp.planned_sprint], f_sprint):
+            continue
+        if f_cve:
+            if not _matches_token_filter(
+                list(exp.item.cve_ids) + [exp.item.item_id], f_cve
+            ):
                 continue
         if kev_flag is not None and exp.item.kev != kev_flag:
             continue
@@ -752,7 +1224,7 @@ def filter_exposures(
         if implied_flag is not None and exp.is_implied != implied_flag:
             continue
         if query_expr:
-            ns = _exposure_query_namespace(exp)
+            ns = _exposure_query_namespace(exp, taxonomy=tax)
             ns["match"] = safe_match
             if custom_functions:
                 ns.update(custom_functions)
@@ -765,13 +1237,18 @@ def filter_exposures(
 def sort_exposures(
     exposures: Sequence[ResolvedExposure],
     sort_by: Optional[str] = None,
+    *,
+    taxonomy: Optional[TaxonomyConfig] = None,
 ) -> List[ResolvedExposure]:
-    """Sort exposures deterministically by severity/state/date or explicit ``:sort:`` fields."""
+    """Sort exposures deterministically by risk priority / internet exposure or explicit ``:sort:`` fields."""
     if not sort_by:
         return sorted(
             exposures,
             key=lambda e: (
                 0 if e.state_bucket == "open" else 1,
+                -e.priority_score,
+                0 if e.is_internet_facing else 1,
+                0 if e.item.kev else 1,
                 -SEVERITY_RANK.get(e.item.severity, 0),
                 -(e.item.cvss_score or 0.0),
                 e.item.raised_at or datetime.date.max,
@@ -781,6 +1258,7 @@ def sort_exposures(
             ),
         )
 
+    tax = taxonomy or TaxonomyConfig.default()
     result = list(exposures)
     specs = [s.strip() for s in re.split(r"[,;]+", sort_by) if s.strip()]
     for spec in reversed(specs):
@@ -795,12 +1273,56 @@ def sort_exposures(
             desc = order.strip().lower() in ("desc", "descending")
 
         def _key(exp: ResolvedExposure, fn: str = field_name) -> Any:
+            if fn in ("priority", "prio", "ssvc"):
+                return (exp.priority_rank, exp.priority_score)
+            if fn in ("priority_score", "score", "risk_score"):
+                return exp.priority_score
+            if fn in ("internet_facing", "internet-facing", "internet"):
+                return 1 if exp.is_internet_facing else 0
+            if fn in ("bridge", "network_bridge", "is_network_bridge"):
+                return 1 if exp.is_network_bridge else 0
+            if fn == "exposure":
+                return (
+                    EXPOSURE_RANK.get(exp.max_exposure, 0),
+                    1 if exp.is_network_bridge else 0,
+                )
+            if fn in ("criticality", "crit"):
+                return tax.criticality.rank_for(exp.target.criticality)
+            if fn in ("data_classification", "data-classification", "data_class"):
+                return tax.data_classification.rank_for(exp.target.data_classification)
+            if fn in ("auth_boundary", "auth-boundary", "auth"):
+                return {
+                    "unauthenticated": 4,
+                    "customer_auth": 3,
+                    "corp_sso": 2,
+                    "privileged": 1,
+                }.get(exp.target.auth_boundary, 0)
+            if fn in ("exploit_maturity", "exploit-maturity", "exploit"):
+                return {"active": 4, "poc": 3, "unproven": 2, "none": 1}.get(
+                    exp.item.exploit_maturity, 0
+                )
+            if fn in ("compensating_control", "compensating-control", "control"):
+                return {"strong": 3, "partial": 2, "none": 1}.get(
+                    exp.compensating_control, 0
+                )
+            if fn == "reachability":
+                return {"verified": 3, "assumed": 2, "unreachable": 1}.get(
+                    exp.reachability, 0
+                )
             if fn == "severity":
                 return SEVERITY_RANK.get(exp.item.severity, 0)
             if fn in ("ttf", "time_to_fix", "time_to_fix_days"):
                 return exp.time_to_fix_days if exp.time_to_fix_days is not None else -1
             if fn == "cvss":
                 return exp.item.cvss_score if exp.item.cvss_score is not None else -1.0
+            if fn == "epss":
+                return exp.item.epss if exp.item.epss is not None else -1.0
+            if fn == "kev":
+                return 1 if exp.item.kev else 0
+            if fn in ("age", "open_age_days"):
+                return exp.open_age_days if exp.open_age_days is not None else -1
+            if fn in ("active", "active_days"):
+                return exp.active_days if exp.active_days is not None else -1
             if fn == "raised_at":
                 return exp.item.raised_at or datetime.date.min
             if fn == "resolved_at":
@@ -817,8 +1339,8 @@ def sort_exposures(
                 return exp.status
             if fn == "state":
                 return exp.state_bucket
-            if fn == "env":
-                return exp.target.environment.lower()
+            if fn in ("env", "environment"):
+                return (exp.environment_label or exp.target.environment).lower()
             return str(getattr(exp, fn, "")).lower()
 
         result.sort(key=_key, reverse=desc)
@@ -838,6 +1360,20 @@ def group_label_for(exp: ResolvedExposure, group_by: str) -> str:
         return f"{exp.item.item_id}: {exp.item.title}"
     if gb == "severity":
         return exp.item.severity.upper() if exp.item.severity else "UNKNOWN"
+    if gb in ("priority", "prio", "ssvc"):
+        return exp.priority_label or exp.priority or "Unspecified"
+    if gb == "exposure":
+        return ", ".join(exp.exposure) if exp.exposure else "Unspecified"
+    if gb in ("internet_facing", "internet-facing", "internet"):
+        return "Internet-Facing" if exp.is_internet_facing else "Non-Internet"
+    if gb in ("criticality", "crit"):
+        return exp.criticality_label or exp.target.criticality or "Unspecified"
+    if gb in ("data_classification", "data-classification", "data_class"):
+        return exp.data_classification_label or exp.target.data_classification or "Unspecified"
+    if gb in ("auth_boundary", "auth-boundary", "auth"):
+        return exp.target.auth_boundary or "Unspecified"
+    if gb in ("exploit_maturity", "exploit-maturity", "exploit"):
+        return exp.item.exploit_maturity or "Unspecified"
     if gb == "pi":
         if exp.planned_pi and exp.planned_sprint:
             return f"{exp.planned_pi} / {exp.planned_sprint}"
@@ -849,7 +1385,7 @@ def group_label_for(exp: ResolvedExposure, group_by: str) -> str:
             return exp.planned_date.isoformat()
         return "Unplanned" if exp.state_bucket == "open" else "Closed (No PI)"
     if gb in ("env", "environment"):
-        return exp.target.environment or "Unspecified"
+        return exp.environment_label or exp.target.environment or "Unspecified"
     if gb in ("type", "item_type"):
         return exp.item.item_type or "unknown"
     return "All Findings"
@@ -858,12 +1394,15 @@ def group_label_for(exp: ResolvedExposure, group_by: str) -> str:
 def group_exposures(
     exposures: Sequence[ResolvedExposure],
     group_by: str = "none",
+    *,
+    taxonomy: Optional[TaxonomyConfig] = None,
 ) -> List[Tuple[str, List[ResolvedExposure]]]:
     """Group *exposures* preserving meaningful order."""
     gb = (group_by or "none").strip().lower()
     if gb in ("", "none"):
         return [("All Findings", list(exposures))]
 
+    tax = taxonomy or TaxonomyConfig.default()
     buckets: Dict[str, List[ResolvedExposure]] = {}
     for exp in exposures:
         label = group_label_for(exp, gb)
@@ -873,6 +1412,47 @@ def group_exposures(
         ordered = [s.upper() for s in SEVERITIES if s.upper() in buckets]
         extra = [k for k in sorted(buckets) if k not in ordered]
         return [(k, buckets[k]) for k in (*ordered, *extra)]
+
+    if gb in ("priority", "prio", "ssvc"):
+        return sorted(
+            buckets.items(),
+            key=lambda kv: (-max(e.priority_rank for e in kv[1]), kv[0].lower()),
+        )
+
+    if gb == "exposure":
+        return sorted(
+            buckets.items(),
+            key=lambda kv: (
+                1 if kv[0] == "Unspecified" else 0,
+                -EXPOSURE_RANK.get(kv[1][0].max_exposure, 0),
+                0 if kv[1][0].is_network_bridge else 1,
+                kv[0].lower(),
+            ),
+        )
+
+    if gb in ("internet_facing", "internet-facing", "internet"):
+        order_pref = {"Internet-Facing": 0, "Non-Internet": 1}
+        return sorted(buckets.items(), key=lambda kv: (order_pref.get(kv[0], 2), kv[0]))
+
+    if gb in ("criticality", "crit"):
+        return sorted(
+            buckets.items(),
+            key=lambda kv: (
+                1 if kv[0] == "Unspecified" else 0,
+                -tax.criticality.rank_for(kv[1][0].target.criticality),
+                kv[0].lower(),
+            ),
+        )
+
+    if gb in ("data_classification", "data-classification", "data_class"):
+        return sorted(
+            buckets.items(),
+            key=lambda kv: (
+                1 if kv[0] == "Unspecified" else 0,
+                -tax.data_classification.rank_for(kv[1][0].target.data_classification),
+                kv[0].lower(),
+            ),
+        )
 
     return [(k, buckets[k]) for k in sorted(buckets, key=lambda x: (x.startswith("Un"), x.lower()))]
 
@@ -902,6 +1482,14 @@ def _compute_group_metrics(name: str, exposures: Sequence[ResolvedExposure]) -> 
             gm.open_count += 1
             if exp.item.kev:
                 gm.kev_open_count += 1
+            if exp.is_internet_facing:
+                gm.internet_open_count += 1
+            if exp.is_network_bridge:
+                gm.bridge_open_count += 1
+            if exp.priority == "immediate":
+                gm.immediate_open_count += 1
+            elif exp.priority == "urgent":
+                gm.urgent_open_count += 1
             if exp.open_age_days is not None:
                 open_ages.append(exp.open_age_days)
         else:
@@ -923,6 +1511,10 @@ def _compute_group_metrics(name: str, exposures: Sequence[ResolvedExposure]) -> 
         gm.by_status[exp.status] = gm.by_status.get(exp.status, 0) + 1
         itype = exp.item.item_type or "unknown"
         gm.by_type[itype] = gm.by_type.get(itype, 0) + 1
+        prio_key = exp.priority or "unknown"
+        gm.by_priority[prio_key] = gm.by_priority.get(prio_key, 0) + 1
+        for zone in (exp.exposure or ("unspecified",)):
+            gm.by_exposure[zone] = gm.by_exposure.get(zone, 0) + 1
 
     if ttf_vals:
         ttf_sorted = sorted(ttf_vals)
@@ -948,6 +1540,7 @@ def compute_summary_metrics(
     exposures: Sequence[ResolvedExposure],
     *,
     group_by: str = "team",
+    taxonomy: Optional[TaxonomyConfig] = None,
 ) -> SummaryMetrics:
     """Compute overall and per-group remediation metrics."""
     overall = _compute_group_metrics("Overall", exposures)
@@ -955,6 +1548,6 @@ def compute_summary_metrics(
     if gb in ("", "none"):
         groups = [overall]
     else:
-        grouped = group_exposures(exposures, group_by=gb)
+        grouped = group_exposures(exposures, group_by=gb, taxonomy=taxonomy)
         groups = [_compute_group_metrics(label, items) for label, items in grouped]
     return SummaryMetrics(overall=overall, group_by=gb, groups=groups)

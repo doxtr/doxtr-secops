@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .taxonomy import is_bridge_zones
+
 ITEM_TYPES = frozenset({
     "cve",
     "advisory",
@@ -65,11 +67,33 @@ class TargetRecord:
     team: str
     department: str = ""
     environment: str = ""
+    exposure: Tuple[str, ...] = ()
+    target_exposures: Tuple[str, ...] = ()
+    component_exposures: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
+    raw_exposure: str = ""
     components: Tuple[ComponentSpec, ...] = ()
     raw_components: str = ""
     criticality: str = ""
+    data_classification: str = ""
+    auth_boundary: str = ""
+    compliance: Tuple[str, ...] = ()
     row_number: int = 0
     source: str = ""
+
+    @property
+    def is_internet_facing(self) -> bool:
+        """Return ``True`` when the target is exposed to the internet."""
+        return "internet" in self.exposure
+
+    @property
+    def is_network_bridge(self) -> bool:
+        """Return ``True`` when the target bridges external and internal networks."""
+        return is_bridge_zones(self.exposure)
+
+    @property
+    def max_exposure(self) -> str:
+        """Return the highest-risk canonical exposure zone declared on this target."""
+        return self.exposure[0] if self.exposure else ""
 
     @property
     def component_map(self) -> Dict[str, List[ComponentSpec]]:
@@ -101,6 +125,7 @@ class ItemRecord:
     cwe: Tuple[str, ...] = ()
     kev: bool = False
     epss: Optional[float] = None
+    exploit_maturity: str = ""
     url: str = ""
     tags: Tuple[str, ...] = ()
     row_number: int = 0
@@ -125,6 +150,8 @@ class RemediationRecord:
     planned_date: Optional[datetime.date] = None
     ticket: str = ""
     notes: str = ""
+    compensating_control: str = ""
+    reachability: str = ""
     row_number: int = 0
     source: str = ""
 
@@ -187,6 +214,27 @@ class ResolvedExposure:
     overdue_reasons: Tuple[str, ...] = ()
     is_unplanned: bool = False
     is_unplanned_past_grace: bool = False
+    exposure: Tuple[str, ...] = ()
+    max_exposure: str = ""
+    is_internet_facing: bool = False
+    is_network_bridge: bool = False
+    priority: str = "scheduled"
+    priority_label: str = "scheduled (P2)"
+    priority_score: int = 0
+    priority_rank: int = 2
+    priority_reasons: Tuple[str, ...] = ()
+    criticality_label: str = ""
+    environment_label: str = ""
+    data_classification_label: str = ""
+    compensating_control: str = ""
+    reachability: str = ""
+    cvss_network_vector: bool = False
+    cvss_zero_click_unauth: bool = False
+
+    @property
+    def exposure_label(self) -> str:
+        """Compact comma-separated list of effective exposure zones."""
+        return ", ".join(self.exposure) if self.exposure else "-"
 
     @property
     def planned_label(self) -> str:
@@ -218,6 +266,10 @@ class GroupMetrics:
     overdue_count: int = 0
     unplanned_count: int = 0
     kev_open_count: int = 0
+    internet_open_count: int = 0
+    bridge_open_count: int = 0
+    immediate_open_count: int = 0
+    urgent_open_count: int = 0
     ttf_count: int = 0
     ttf_avg_days: Optional[float] = None
     ttf_median_days: Optional[float] = None
@@ -231,6 +283,8 @@ class GroupMetrics:
     by_severity: Dict[str, int] = field(default_factory=dict)
     by_status: Dict[str, int] = field(default_factory=dict)
     by_type: Dict[str, int] = field(default_factory=dict)
+    by_priority: Dict[str, int] = field(default_factory=dict)
+    by_exposure: Dict[str, int] = field(default_factory=dict)
 
     @property
     def closed_ratio(self) -> float:
@@ -260,3 +314,4 @@ class SecopsDataset:
     source_files: Tuple[str, ...] = ()
     period_entries: List[Tuple[str, datetime.date, datetime.date, str]] = field(default_factory=list)
     meta: Dict[str, Any] = field(default_factory=dict)
+    taxonomy: Any = None

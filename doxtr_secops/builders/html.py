@@ -39,6 +39,7 @@ def visit_secops_timeline_svg_html(visitor: Any, node: nodes.Node) -> None:
         palette_ctx=palette_ctx,
         today=node.get("today"),
         epub=False,
+        taxonomy=node.get("taxonomy"),
     )
     visitor.body.append(markup)
     raise nodes.SkipNode

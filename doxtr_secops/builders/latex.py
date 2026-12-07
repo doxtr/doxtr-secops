@@ -106,6 +106,7 @@ def visit_secops_timeline_svg_latex(visitor: Any, node: nodes.Node) -> None:
         node["exposures"],
         group_by=node.get("group_by", "team"),
         title=node.get("title", "Security Remediation Timeline"),
+        taxonomy=node.get("taxonomy"),
     )
     visitor.body.append("\n" + latex + "\n")
     raise nodes.SkipNode
@@ -148,6 +149,7 @@ class SecopsLatexPostTransform(SphinxPostTransform):
                 tl_node["exposures"],
                 group_by=tl_node.get("group_by", "team"),
                 title=tl_node.get("title", "Security Remediation Timeline"),
+                taxonomy=tl_node.get("taxonomy"),
             )
             tl_node.replace_self(replacement)
 

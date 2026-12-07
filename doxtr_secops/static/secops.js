@@ -3,6 +3,8 @@
 
   var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/;
   var SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1 };
+  var TIER_CODE_RE = /(?:^|[\s(])(?:CR|RL|C|P)(\d)(?:$|[\s)])/i;
+  var EXPOSURE_ORDER = { internet: 5, partner: 4, dmz: 3, intranet: 2, isolated: 1 };
 
   function parseNumeric(text) {
     if (text === null || text === undefined) return null;
@@ -18,7 +20,43 @@
   function parseSeverityRank(text) {
     if (text === null || text === undefined) return null;
     var low = String(text).trim().toLowerCase();
-    return Object.prototype.hasOwnProperty.call(SEVERITY_ORDER, low) ? SEVERITY_ORDER[low] : null;
+    if (Object.prototype.hasOwnProperty.call(SEVERITY_ORDER, low)) {
+      return SEVERITY_ORDER[low];
+    }
+    var m = low.match(TIER_CODE_RE);
+    if (m) {
+      return 100 - Number(m[1]);
+    }
+    if (low.indexOf("immediate") === 0) return 4;
+    if (low.indexOf("urgent") === 0) return 3;
+    if (low.indexOf("scheduled") === 0) return 2;
+    if (low.indexOf("defer") === 0) return 1;
+    if (low.indexOf("critical") === 0) return 4;
+    if (low.indexOf("high") === 0) return 3;
+    if (low.indexOf("medium") === 0) return 2;
+    if (low.indexOf("low") === 0) return 1;
+    return null;
+  }
+
+  function parseExposureRank(text) {
+    if (text === null || text === undefined) return null;
+    var low = String(text).trim().toLowerCase();
+    if (!low || low === "-") return null;
+    var cleaned = low.replace(/\[bridge\]/g, "");
+    var parts = cleaned.split(/[\s,;]+/).filter(Boolean);
+    if (!parts.length) return null;
+    var best = 0;
+    for (var i = 0; i < parts.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(EXPOSURE_ORDER, parts[i])) {
+        return null;
+      }
+      if (EXPOSURE_ORDER[parts[i]] > best) {
+        best = EXPOSURE_ORDER[parts[i]];
+      }
+    }
+    if (!best) return null;
+    var isBridge = low.indexOf("[bridge]") !== -1 || (parts.indexOf("intranet") !== -1 && best >= 3);
+    return best * 10 + (isBridge ? 1 : 0);
   }
 
   function compareValues(aText, bText, direction) {
@@ -35,6 +73,14 @@
     if (aSev !== null && bSev !== null) {
       if (aSev < bSev) return -1 * mult;
       if (aSev > bSev) return 1 * mult;
+      return 0;
+    }
+
+    var aExp = parseExposureRank(a);
+    var bExp = parseExposureRank(b);
+    if (aExp !== null && bExp !== null) {
+      if (aExp < bExp) return -1 * mult;
+      if (aExp > bExp) return 1 * mult;
       return 0;
     }
 
@@ -223,6 +269,7 @@
   var api = {
     parseNumeric: parseNumeric,
     parseSeverityRank: parseSeverityRank,
+    parseExposureRank: parseExposureRank,
     compareValues: compareValues,
     tokenizeFilterQuery: tokenizeFilterQuery,
     matchesFilterQuery: matchesFilterQuery,

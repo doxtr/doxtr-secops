@@ -27,9 +27,9 @@ def _sample_dataset(tmp_path: Path):
     d = tmp_path / "secops"
     d.mkdir()
     (d / "targets.csv").write_text(
-        "target_id,target_name,team,environment,components\n"
-        "t-gw,Customer Gateway,Edge & Routing,prod,nginx:1.25.3\n"
-        "t-lab,Homelab Reverse Proxy,Homelab,homelab,nginx:1.24.0\n",
+        "target_id,target_name,team,environment,exposure,components,criticality\n"
+        "t-gw,Customer Gateway,Edge & Routing,prod,internet;intranet,nginx:1.25.3,CR0\n"
+        "t-lab,Homelab Reverse Proxy,Homelab,homelab,intranet,nginx:1.24.0,CR2\n",
         encoding="utf-8",
     )
     (d / "items.csv").write_text(
@@ -53,12 +53,15 @@ def test_table_and_matrix_nodes(tmp_path: Path):
     tbl_nodes = build_table_nodes(
         ds.exposures,
         group_by="team",
-        columns="Item,Severity,Target,Status,TTF (d),Ticket,CVEs",
+        columns="Item,Priority,Score,Priority Drivers,Severity,Target,Exposure,Internet,Criticality,Data Class,Auth,Compliance,Exploit,Control,Reachability,Status,TTF (d),Ticket,CVEs",
         link_resolver=resolver,
         title="Findings",
     )
     assert any(n.tagname == "table" for n in tbl_nodes)
     assert any(n.tagname == "rubric" for n in tbl_nodes)
+    rendered_txt = "\n".join(n.astext() for n in tbl_nodes)
+    assert "[BRIDGE]" in rendered_txt
+    assert "critical (CR0)" in rendered_txt
 
     mat_nodes = build_matrix_nodes(ds.exposures, link_resolver=resolver, caption="Exposure Matrix")
     assert len(mat_nodes) == 1

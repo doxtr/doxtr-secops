@@ -242,9 +242,9 @@ def render_summary_html(
     )
 
     kpis = [
-        ("Total Exposures", str(ov.total), f"{ov.implied_count} implied"),
-        ("Open", str(ov.open_count), f"{ov.overdue_count} overdue / {ov.unplanned_count} unplanned"),
-        ("Closed", f"{ov.closed_count} ({closed_pct})", f"{ov.kev_open_count} open KEV"),
+        ("Total Exposures", str(ov.total), f"{ov.implied_count} implied / {ov.immediate_open_count} open P0"),
+        ("Open", str(ov.open_count), f"{ov.internet_open_count} internet / {ov.overdue_count} overdue"),
+        ("Closed", f"{ov.closed_count} ({closed_pct})", f"{ov.kev_open_count} open KEV / {ov.unplanned_count} unplanned"),
         (
             "Mean / Median TTF",
             f"{_fmt_days(ov.ttf_avg_days)} / {_fmt_days(ov.ttf_median_days)}",
@@ -285,8 +285,8 @@ def render_summary_html(
         parts.append('<table class="doxtr-secops-summary-table">')
         parts.append(
             "<thead><tr>"
-            "<th>Group</th><th>Total</th><th>Open</th><th>Closed</th>"
-            "<th>Implied</th><th>Overdue</th><th>Unplanned</th>"
+            "<th>Group</th><th>Total</th><th>Open</th><th>Internet</th><th>Open P0</th>"
+            "<th>Closed</th><th>Implied</th><th>Overdue</th><th>Unplanned</th>"
             "<th>Mean TTF</th><th>Median TTF</th><th>Active Mean</th>"
             "</tr></thead><tbody>"
         )
@@ -296,6 +296,8 @@ def render_summary_html(
                 f"<td>{html.escape(gm.name)}</td>"
                 f"<td>{gm.total}</td>"
                 f"<td>{gm.open_count}</td>"
+                f"<td>{gm.internet_open_count}</td>"
+                f"<td>{gm.immediate_open_count}</td>"
                 f"<td>{gm.closed_count} ({round(gm.closed_ratio * 100)}%)</td>"
                 f"<td>{gm.implied_count}</td>"
                 f"<td>{gm.overdue_count}</td>"
@@ -329,9 +331,9 @@ def _emit_kpi_cards_tikz(ov: GroupMetrics, *, has_charts: bool) -> List[str]:
     """Build TikZ block for the 4 equal-width rounded KPI cards."""
     closed_pct = f"{round(ov.closed_ratio * 100)}%"
     kpis = [
-        ("TOTAL EXPOSURES", str(ov.total), f"{ov.implied_count} implied"),
-        ("OPEN", str(ov.open_count), f"{ov.overdue_count} overdue / {ov.unplanned_count} unplanned"),
-        ("CLOSED", f"{ov.closed_count} ({closed_pct})", f"{ov.kev_open_count} open KEV"),
+        ("TOTAL EXPOSURES", str(ov.total), f"{ov.implied_count} implied / {ov.immediate_open_count} open P0"),
+        ("OPEN", str(ov.open_count), f"{ov.internet_open_count} internet / {ov.overdue_count} overdue"),
+        ("CLOSED", f"{ov.closed_count} ({closed_pct})", f"{ov.kev_open_count} open KEV / {ov.unplanned_count} unplanned"),
         (
             "MEAN / MEDIAN TTF",
             f"{_fmt_days(ov.ttf_avg_days)} / {_fmt_days(ov.ttf_median_days)}",
@@ -569,10 +571,12 @@ def render_summary_latex(
 
     if metrics.groups:
         lines.extend([
-            r"\noindent\begin{tabular}{lrrrrrrrr}",
+            r"\noindent\begin{tabular}{lrrrrrrrrrr}",
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Group} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Total} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Open} & "
+            r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Internet} & "
+            r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Open P0} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Closed} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Implied} & "
             r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Overdue} & "
@@ -583,23 +587,27 @@ def render_summary_latex(
         for gm in metrics.groups:
             lines.append(
                 f"{_latex_escape(gm.name)} & {gm.total} & {gm.open_count} & "
+                f"{gm.internet_open_count} & {gm.immediate_open_count} & "
                 f"{gm.closed_count} & {gm.implied_count} & {gm.overdue_count} & "
                 f"{gm.unplanned_count} & {_latex_escape(_fmt_days(gm.ttf_avg_days))} & "
                 f"{_latex_escape(_fmt_days(gm.ttf_median_days))} \\\\"
             )
         lines.append(r"\end{tabular}\par\vspace{6pt}")
 
+
     return "\n".join(lines)
 
 
 def build_summary_breakdown_table_node(metrics: SummaryMetrics) -> Optional[nodes.table]:
-    """Build the 10-column group breakdown ``nodes.table`` (or ``None`` if no groups)."""
+    """Build the 12-column group breakdown ``nodes.table`` (or ``None`` if no groups)."""
     if not metrics.groups:
         return None
     headers = (
         "Group",
         "Total",
         "Open",
+        "Internet",
+        "Open P0",
         "Closed",
         "Implied",
         "Overdue",
@@ -612,7 +620,7 @@ def build_summary_breakdown_table_node(metrics: SummaryMetrics) -> Optional[node
     tg = nodes.tgroup(cols=len(headers))
     tbl += tg
     for _ in headers:
-        tg += nodes.colspec(colwidth=10)
+        tg += nodes.colspec(colwidth=8)
     thead = nodes.thead()
     hr = nodes.row()
     for h in headers:
@@ -629,6 +637,8 @@ def build_summary_breakdown_table_node(metrics: SummaryMetrics) -> Optional[node
             gm.name,
             str(gm.total),
             str(gm.open_count),
+            str(gm.internet_open_count),
+            str(gm.immediate_open_count),
             f"{gm.closed_count} ({round(gm.closed_ratio * 100)}%)",
             str(gm.implied_count),
             str(gm.overdue_count),
@@ -674,8 +684,8 @@ def build_summary_docutils_nodes(
     kpi_body = nodes.tbody()
     brow = nodes.row()
     vals = (
-        f"{ov.total} ({ov.implied_count} implied)",
-        f"{ov.open_count} ({ov.overdue_count} overdue / {ov.unplanned_count} unplanned)",
+        f"{ov.total} ({ov.implied_count} implied / {ov.immediate_open_count} open P0)",
+        f"{ov.open_count} ({ov.internet_open_count} internet / {ov.overdue_count} overdue)",
         f"{ov.closed_count} ({round(ov.closed_ratio * 100)}%)",
         f"{_fmt_days(ov.ttf_avg_days)} / {_fmt_days(ov.ttf_median_days)}",
     )

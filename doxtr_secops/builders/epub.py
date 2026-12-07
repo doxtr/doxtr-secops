@@ -49,6 +49,7 @@ def visit_secops_timeline_svg_epub(visitor: Any, node: nodes.Node) -> None:
         today=node.get("today"),
         epub=True,
         use_css_vars=_should_use_css_vars(config),
+        taxonomy=node.get("taxonomy"),
     )
     visitor.body.append(markup)
     raise nodes.SkipNode

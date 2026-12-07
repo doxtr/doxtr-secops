@@ -9,20 +9,26 @@ from docutils import nodes
 from ..engine import group_exposures
 from ..links import SecopsLinkResolver
 from ..model import ResolvedExposure, SEVERITY_RANK
-from ..theme_adapter import severity_to_tone, status_to_tone
+from ..theme_adapter import (
+    exposure_to_tone,
+    priority_to_tone,
+    severity_to_tone,
+    status_to_tone,
+)
 
 DEFAULT_TABLE_COLUMNS: Tuple[str, ...] = (
     "Item",
+    "Priority",
     "Type",
     "Severity",
     "Target",
+    "Exposure",
+    "Criticality",
     "Team",
     "Env",
     "Component",
     "State",
     "Status",
-    "Raised",
-    "Resolved",
     "TTF (d)",
     "Planned / Due",
     "Ticket",
@@ -36,14 +42,44 @@ _COLUMN_ALIASES: Dict[str, str] = {
     "item_type": "Type",
     "severity": "Severity",
     "sev": "Severity",
+    "priority": "Priority",
+    "prio": "Priority",
+    "ssvc": "Priority",
+    "score": "Score",
+    "priority_score": "Score",
+    "risk_score": "Score",
+    "drivers": "Priority Drivers",
+    "reasons": "Priority Drivers",
+    "priority_reasons": "Priority Drivers",
+    "priority_drivers": "Priority Drivers",
     "target": "Target",
     "target_name": "Target",
     "target_id": "Target ID",
+    "exposure": "Exposure",
+    "network": "Exposure",
+    "network_exposure": "Exposure",
+    "zones": "Exposure",
+    "internet": "Internet",
+    "internet_facing": "Internet",
+    "internet-facing": "Internet",
+    "criticality": "Criticality",
+    "crit": "Criticality",
+    "tier": "Criticality",
     "team": "Team",
     "department": "Department",
     "dept": "Department",
     "env": "Env",
     "environment": "Env",
+    "data_class": "Data Class",
+    "data_classification": "Data Class",
+    "data-classification": "Data Class",
+    "classification": "Data Class",
+    "auth": "Auth",
+    "auth_boundary": "Auth",
+    "auth-boundary": "Auth",
+    "access": "Auth",
+    "compliance": "Compliance",
+    "regulatory": "Compliance",
     "component": "Component",
     "state": "State",
     "status": "Status",
@@ -77,6 +113,15 @@ _COLUMN_ALIASES: Dict[str, str] = {
     "cvss_score": "CVSS",
     "epss": "EPSS",
     "kev": "KEV",
+    "exploit": "Exploit",
+    "exploit_maturity": "Exploit",
+    "exploit-maturity": "Exploit",
+    "control": "Control",
+    "compensating_control": "Control",
+    "compensating-control": "Control",
+    "reachability": "Reachability",
+    "reachable": "Reachability",
+    "vex": "Reachability",
     "cwe": "CWE",
     "reported_by": "Reported By",
     "current_version": "Current Ver",
@@ -165,6 +210,19 @@ def _render_cve_list_nodes(exp: ResolvedExposure, link_resolver: SecopsLinkResol
     return out
 
 
+def _render_exposure_cell(exp: ResolvedExposure) -> List[nodes.Node]:
+    out: List[nodes.Node] = [nodes.Text(", ".join(exp.exposure) if exp.exposure else "-")]
+    if exp.is_network_bridge:
+        out.append(
+            nodes.inline(
+                "",
+                " [BRIDGE]",
+                classes=["doxtr-secops-badge", "doxtr-secops-badge-bridge"],
+            )
+        )
+    return out
+
+
 def _render_cell_for_column(
     col: str,
     exp: ResolvedExposure,
@@ -174,6 +232,19 @@ def _render_cell_for_column(
         return _make_entry(_render_item_cell(exp, link_resolver), extra_classes=["doxtr-secops-col-item"])
     if col == "Title":
         return _make_text_entry(exp.item.title)
+    if col == "Priority":
+        tone = priority_to_tone(exp.priority)
+        return _make_text_entry(
+            exp.priority_label or exp.priority,
+            extra_classes=[
+                f"doxtr-tone-{tone}",
+                f"doxtr-secops-prio-{exp.priority}",
+            ],
+        )
+    if col == "Score":
+        return _make_text_entry(str(exp.priority_score))
+    if col == "Priority Drivers":
+        return _make_text_entry(", ".join(exp.priority_reasons) if exp.priority_reasons else "-")
     if col == "Type":
         return _make_text_entry(exp.item.item_type)
     if col == "Severity":
@@ -192,12 +263,30 @@ def _render_cell_for_column(
         return _make_text_entry(label)
     if col == "Target ID":
         return _make_text_entry(exp.target.target_id)
+    if col == "Exposure":
+        cls = [f"doxtr-tone-{exposure_to_tone(exp.max_exposure)}"] if exp.max_exposure else []
+        return _make_entry(_render_exposure_cell(exp), extra_classes=cls)
+    if col == "Internet":
+        return _make_text_entry(
+            "Yes" if exp.is_internet_facing else "No",
+            extra_classes=["doxtr-tone-danger"] if exp.is_internet_facing else [],
+        )
+    if col == "Criticality":
+        crit_txt = exp.criticality_label or exp.target.criticality or "-"
+        cls = [f"doxtr-tone-{severity_to_tone(exp.target.criticality)}"] if exp.target.criticality else []
+        return _make_text_entry(crit_txt, extra_classes=cls)
     if col == "Team":
         return _make_text_entry(exp.target.team or "-")
     if col == "Department":
         return _make_text_entry(exp.target.department or "-")
     if col == "Env":
-        return _make_text_entry(exp.target.environment or "-")
+        return _make_text_entry(exp.environment_label or exp.target.environment or "-")
+    if col == "Data Class":
+        return _make_text_entry(exp.data_classification_label or exp.target.data_classification or "-")
+    if col == "Auth":
+        return _make_text_entry(exp.target.auth_boundary or "-")
+    if col == "Compliance":
+        return _make_text_entry(", ".join(exp.target.compliance) if exp.target.compliance else "-")
     if col == "Component":
         comp_txt = exp.component or "-"
         if exp.detected_version and exp.component:
@@ -258,6 +347,18 @@ def _render_cell_for_column(
         return _make_text_entry(f"{exp.item.epss * 100:.1f}%" if exp.item.epss is not None else "-")
     if col == "KEV":
         return _make_text_entry("Yes" if exp.item.kev else "No", extra_classes=["doxtr-tone-danger"] if exp.item.kev else [])
+    if col == "Exploit":
+        em = exp.item.exploit_maturity
+        cls = ["doxtr-tone-danger"] if em == "active" else (["doxtr-tone-warning"] if em == "poc" else [])
+        return _make_text_entry(em or "-", extra_classes=cls)
+    if col == "Control":
+        ctrl = exp.compensating_control
+        cls = ["doxtr-tone-success"] if ctrl == "strong" else (["doxtr-tone-info"] if ctrl == "partial" else [])
+        return _make_text_entry(ctrl or "-", extra_classes=cls)
+    if col == "Reachability":
+        reach = exp.reachability
+        cls = ["doxtr-tone-danger"] if reach == "verified" else (["doxtr-tone-secondary"] if reach == "unreachable" else [])
+        return _make_text_entry(reach or "-", extra_classes=cls)
     if col == "CWE":
         return _make_text_entry(", ".join(exp.item.cwe) if exp.item.cwe else "-")
     if col == "Reported By":
@@ -325,6 +426,7 @@ def build_table_nodes(
     extra_classes: Sequence[str] = (),
     interactive: bool = True,
     table_id: str = "secops-table",
+    taxonomy: Any = None,
 ) -> List[nodes.Node]:
     """Build bare docutils ``nodes.table`` (and optional rubric headings) for exposures."""
     resolver = link_resolver or SecopsLinkResolver()
@@ -340,7 +442,7 @@ def build_table_nodes(
         out.append(empty_note)
         return out
 
-    groups = group_exposures(exposures, group_by=group_by)
+    groups = group_exposures(exposures, group_by=group_by, taxonomy=taxonomy)
     show_group_headings = (group_by or "none").strip().lower() not in ("", "none")
 
     for idx, (group_name, group_items) in enumerate(groups):
@@ -408,7 +510,13 @@ def build_matrix_nodes(
     )
     ordered_targets = sorted(
         targets_map.values(),
-        key=lambda tg: (tg.team.lower(), tg.target_name.lower(), tg.target_id),
+        key=lambda tg: (
+            0 if tg.is_internet_facing else 1,
+            -SEVERITY_RANK.get(tg.criticality, 0),
+            tg.team.lower(),
+            tg.target_name.lower(),
+            tg.target_id,
+        ),
     )
 
     headers = ["Item", "Severity", "Type"] + [

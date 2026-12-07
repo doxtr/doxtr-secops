@@ -34,3 +34,12 @@ test("sortRowRecords sorts deterministically and restores original order", () =>
   const reset = secops.sortRowRecords(byTtfAsc, 2, "none");
   assert.deepEqual(reset.map((r) => r.cells[0]), ["Item B", "Item A", "Item C"]);
 });
+
+test("compareValues sorts SSVC P0-P3, CR0-CR3, RL0-RL3, and exposure strings", () => {
+  assert.ok(secops.compareValues("immediate (P0)", "urgent (P1)", "desc") < 0);
+  assert.ok(secops.compareValues("urgent (P1)", "defer (P3)", "desc") < 0);
+  assert.ok(secops.compareValues("critical (CR0)", "medium (CR2)", "desc") < 0);
+  assert.ok(secops.compareValues("Tier 0 (RL0)", "Tier 2 (RL2)", "desc") < 0);
+  assert.ok(secops.compareValues("internet, intranet [BRIDGE]", "internet", "desc") < 0);
+  assert.ok(secops.compareValues("internet", "intranet", "desc") < 0);
+});

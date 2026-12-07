@@ -114,6 +114,12 @@ tr.doxtr-secops-hidden {
   background-color: var(--dd-danger, #dc2626);
 }
 
+.doxtr-secops-badge-bridge {
+  color: var(--dd-on-warning, #ffffff);
+  background-color: var(--dd-warning, #d97706);
+  margin-left: 0.25rem;
+}
+
 /* Summary KPI grid & inline SVG charts */
 .doxtr-secops-summary {
   margin-block: 1.25rem;

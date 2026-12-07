@@ -29,9 +29,9 @@ def _create_sphinx_project(
         encoding="utf-8",
     )
     (data / "targets.csv").write_text(
-        "target_id,target_name,team,department,environment,components,criticality\n"
-        "corp-gw,Customer Gateway,Edge Routing,Platform,prod,nginx:1.25.3;openssl:3.2.1,critical\n"
-        "lab-gw,Homelab Proxy,Homelab,,homelab,nginx:1.24.0,medium\n",
+        "target_id,target_name,team,department,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
+        "corp-gw,Customer Gateway,Edge Routing,Platform,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS\n"
+        "lab-gw,Homelab Proxy,Homelab,,homelab,intranet,nginx:1.24.0,medium (CR2),internal,corp_sso,\n",
         encoding="utf-8",
     )
     (data / "items.csv").write_text(
@@ -370,8 +370,8 @@ def test_xlink_and_xlsx_directive_override(tmp_path: Path):
     wb = openpyxl.Workbook()
     ws_t = wb.active
     ws_t.title = "targets"
-    ws_t.append(["target_id", "target_name", "team", "environment", "components"])
-    ws_t.append(["app-1", "Billing Core", "Payments", "prod", "openssl:3.0.1"])
+    ws_t.append(["target_id", "target_name", "team", "environment", "exposure", "components", "criticality"])
+    ws_t.append(["app-1", "Billing Core", "Payments", "prod", "internet", "openssl:3.0.1", "CR0"])
     ws_i = wb.create_sheet("items")
     ws_i.append(["item_id", "item_type", "title", "severity", "affected_components", "affected_versions", "raised_at"])
     ws_i.append(["CVE-2026-9999", "cve", "OpenSSL Bleed", "high", "openssl", "<3.0.2", "2026-10-01"])
@@ -408,3 +408,199 @@ def test_xlink_and_xlsx_directive_override(tmp_path: Path):
         assert "100%" in html
     finally:
         app.cleanup()
+
+
+def test_custom_taxonomy_overrides_and_filters_across_builders(tmp_path: Path):
+    src = tmp_path / "src_custom"
+    data = src / "secops_data"
+    data.mkdir(parents=True, exist_ok=True)
+    (src / "pi_cal.csv").write_text(
+        "section,name,start,end\nPI,PI-2026-Q4,2026-10-01,2026-12-31\n",
+        encoding="utf-8",
+    )
+    (data / "targets.csv").write_text(
+        "target_id,target_name,team,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
+        "edge-1,Public Edge,Platform,PRD,internet;intranet,nginx:1.25.3,C0,DC0,unauthenticated,PCI-DSS\n"
+        "dr-1,DR Core,Platform,DR,intranet,nginx:1.25.3,RL1,DC2,corp_sso,\n",
+        encoding="utf-8",
+    )
+    (data / "items.csv").write_text(
+        "item_id,item_type,title,severity,affected_components,affected_versions,raised_at,kev,cvss_score,exploit_maturity\n"
+        "CVE-2026-7777,cve,Edge RCE,critical,nginx,<1.25.4,2026-10-01,true,9.8,active\n",
+        encoding="utf-8",
+    )
+    (data / "remediations.csv").write_text(
+        "item_id,target_id,component,status,started_at,planned_pi,compensating_control,reachability\n"
+        "CVE-2026-7777,dr-1,nginx,in_progress,2026-10-03,PI-2026-Q4,strong,unreachable\n",
+        encoding="utf-8",
+    )
+    (src / "conf.py").write_text(
+        """
+project = "CustomTaxTest"
+extensions = ["doxtr_theme_core", "doxtr_epub_layout_core", "doxtr_pdf_layout_core", "sphinxcontrib.confluencebuilder", "doxtr_secops"]
+doxtr_secops_source = "secops_data"
+doxtr_secops_today = "2026-10-10"
+doxtr_secops_strict = True
+confluence_publish = False
+confluence_adv_restricted = ["ext-sphinxcontrib.mermaid"]
+doxtr_period_calendars = {"pi": {"file": "pi_cal.csv", "section": "PI"}}
+doxtr_secops_criticality_map = {
+    "critical": "C0",
+    "high": {"label": "Tier 1 (RL1)", "aliases": ["RL1"], "weight": 12},
+}
+doxtr_secops_environment_map = {
+    "prod": {"label": "PRD", "aliases": ["PRD", "prod"], "weight": 14},
+    "dr": {"label": "DR", "aliases": ["DR"], "rank": 4, "weight": 8},
+}
+doxtr_secops_data_classification_map = {
+    "restricted": "L4-Restricted (DC0)",
+}
+doxtr_secops_priority_map = {
+    "immediate": "Act Now (P0)",
+}
+doxtr_secops_priority_weights = {
+    "exposure": {"internet": 24},
+}
+""",
+        encoding="utf-8",
+    )
+    (src / "index.rst").write_text(
+        """
+Custom Taxonomy
+===============
+
+Internet open: :secops:`metric:internet_open_count`, Open P0: :secops:`metric:immediate_open_count`.
+
+.. secops-summary:: Custom Summary
+   :group-by: priority
+
+.. secops-table:: Internet Bridge Queue
+   :exposure: internet
+   :bridge: true
+   :criticality: C0
+   :priority: P0
+   :data-classification: DC0
+   :auth-boundary: unauthenticated
+   :compliance: PCI-DSS
+   :exploit-maturity: active
+   :columns: Item,Priority,Score,Priority Drivers,Target,Exposure,Criticality,Env,Data Class
+
+.. secops-table:: Dampened DR Queue
+   :env: DR
+   :compensating-control: strong
+   :reachability: unreachable
+   :group-by: criticality
+""",
+        encoding="utf-8",
+    )
+
+    # HTML
+    out_html = tmp_path / "out_html"
+    app_html = SphinxTestApp(buildername="html", srcdir=src, builddir=out_html)
+    try:
+        app_html.build()
+        assert app_html.statuscode == 0
+        html_txt = (out_html / "html" / "index.html").read_text(encoding="utf-8")
+        assert "Act Now (P0)" in html_txt
+        assert "[BRIDGE]" in html_txt
+        assert "L4-Restricted (DC0)" in html_txt
+        assert "Tier 1 (RL1)" in html_txt
+        assert "doxtr-secops-badge-bridge" in html_txt
+    finally:
+        app_html.cleanup()
+
+    # EPUB (strict XML)
+    out_epub = tmp_path / "out_epub"
+    app_epub = SphinxTestApp(buildername="epub", srcdir=src, builddir=out_epub)
+    try:
+        app_epub.build()
+        assert app_epub.statuscode == 0
+        xhtml = (out_epub / "epub" / "index.xhtml").read_text(encoding="utf-8")
+        ET.fromstring(xhtml)
+        assert "Act Now (P0)" in xhtml
+    finally:
+        app_epub.cleanup()
+
+    # LaTeX
+    out_latex = tmp_path / "out_latex"
+    app_latex = SphinxTestApp(buildername="latex", srcdir=src, builddir=out_latex)
+    try:
+        app_latex.build()
+        assert app_latex.statuscode == 0
+        tex = next((out_latex / "latex").glob("*.tex")).read_text(encoding="utf-8")
+        assert "Act Now (P0)" in tex
+        assert "Open P0" in tex
+    finally:
+        app_latex.cleanup()
+
+    # Confluence
+    out_conf = tmp_path / "out_conf"
+    app_conf = SphinxTestApp(buildername="confluence", srcdir=src, builddir=out_conf)
+    try:
+        app_conf.build()
+        assert app_conf.statuscode == 0
+        conf = (out_conf / "confluence" / "index.conf").read_text(encoding="utf-8")
+        assert "Act Now (P0)" in conf
+        assert "Open P0" in conf
+    finally:
+        app_conf.cleanup()
+
+
+def test_confluence_svg_charts_and_timeline_opt_out(tmp_path: Path):
+    # Default Confluence build exports standalone SVGs for summary charts & SVG timeline
+    src = _create_sphinx_project(
+        tmp_path / "svg_on",
+        extra_conf=(
+            'extensions = ["sphinxcontrib.confluencebuilder", "doxtr_secops"]\n'
+            "doxtr_secops_autoload_theme_core = False\n"
+            "confluence_publish = False\n"
+            'confluence_adv_restricted = ["ext-sphinxcontrib.mermaid"]\n'
+        ),
+        extra_rst=".. secops-timeline:: SVG Schedule\n   :renderer: svg\n",
+    )
+    out = tmp_path / "out_svg"
+    app = SphinxTestApp(buildername="confluence", srcdir=src, builddir=out)
+    try:
+        app.build()
+        assert app.statuscode == 0
+        conf = (out / "confluence" / "index.conf").read_text(encoding="utf-8")
+        assert "<table" in conf
+        assert "Customer Gateway" in conf
+        assert "secops-open-closed-" in conf
+        assert "secops-ttf-" in conf
+        assert "secops-timeline-" in conf
+        svg_dir = out / "confluence" / "_secops_svg"
+        svg_files = list(svg_dir.glob("*.svg"))
+        assert len(svg_files) >= 3
+        for sf in svg_files:
+            txt = sf.read_text(encoding="utf-8")
+            assert "var(" not in txt
+            assert "<svg" in txt
+            assert 'width="' in txt
+            assert 'height="' in txt
+    finally:
+        app.cleanup()
+
+    # Opt-out falls back to pure Confluence tables with no _secops_svg assets
+    src_off = _create_sphinx_project(
+        tmp_path / "svg_off",
+        extra_conf=(
+            'extensions = ["sphinxcontrib.confluencebuilder", "doxtr_secops"]\n'
+            "doxtr_secops_autoload_theme_core = False\n"
+            "doxtr_secops_confluence_svg = False\n"
+            "confluence_publish = False\n"
+            'confluence_adv_restricted = ["ext-sphinxcontrib.mermaid"]\n'
+        ),
+        extra_rst=".. secops-timeline:: SVG Schedule\n   :renderer: svg\n",
+    )
+    out_off = tmp_path / "out_off"
+    app_off = SphinxTestApp(buildername="confluence", srcdir=src_off, builddir=out_off)
+    try:
+        app_off.build()
+        assert app_off.statuscode == 0
+        conf_off = (out_off / "confluence" / "index.conf").read_text(encoding="utf-8")
+        assert "<table" in conf_off
+        assert "secops-open-closed-" not in conf_off
+        assert not (out_off / "confluence" / "_secops_svg").exists()
+    finally:
+        app_off.cleanup()

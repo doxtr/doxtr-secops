@@ -83,6 +83,7 @@ def _build_roadmap_items(
     period_entries: Sequence[Tuple[str, datetime.date, datetime.date, str]],
     show_calendar_bands: bool,
     today: datetime.date,
+    taxonomy: Any = None,
 ) -> Tuple[List[Tuple[str, List[Any]]], Optional[datetime.date], Optional[datetime.date]]:
     """Convert exposures and PI/sprint bands into ``doxtr_roadmap`` sections & TaskItems."""
     from doxtr_roadmap.csv_parser import TaskItem
@@ -124,7 +125,11 @@ def _build_roadmap_items(
         if cal_tasks:
             sections.append(("PI & Sprint Windows", cal_tasks))
 
-    grouped = group_exposures(exposures, group_by=group_by if group_by != "none" else "team")
+    grouped = group_exposures(
+        exposures,
+        group_by=group_by if group_by != "none" else "team",
+        taxonomy=taxonomy,
+    )
     for sec_name, group_exps in grouped:
         tasks: List[Any] = []
         for exp in group_exps:
@@ -212,6 +217,7 @@ def build_roadmap_puml_nodes(
     link_resolver: Optional[SecopsLinkResolver] = None,
     today: Optional[datetime.date] = None,
     caption: Optional[str] = None,
+    taxonomy: Any = None,
 ) -> List[nodes.Node]:
     """Generate ``sphinxcontrib.plantuml`` Gantt chart node(s) via ``doxtr-roadmap``."""
     from doxtr_roadmap.color_resolver import ColorResolver
@@ -225,6 +231,7 @@ def build_roadmap_puml_nodes(
         period_entries=period_entries,
         show_calendar_bands=show_calendar_bands,
         today=eff_today,
+        taxonomy=taxonomy,
     )
 
     if not items:
@@ -331,6 +338,7 @@ def render_timeline_svg(
     today: Optional[datetime.date] = None,
     epub: bool = False,
     use_css_vars: Optional[bool] = None,
+    taxonomy: Any = None,
 ) -> str:
     """Render an offline inline SVG remediation timeline with PI/sprint background bands."""
     from .summary import _svg_color
@@ -361,7 +369,11 @@ def render_timeline_svg(
     min_d = eff_today
     max_d = eff_today
 
-    grouped = group_exposures(exposures, group_by=group_by if group_by != "none" else "team")
+    grouped = group_exposures(
+        exposures,
+        group_by=group_by if group_by != "none" else "team",
+        taxonomy=taxonomy,
+    )
     for sec_name, group_items in grouped:
         for exp in group_items:
             s_d, e_d, c_expr = _exposure_to_dates(exp, eff_today)
@@ -530,6 +542,7 @@ def render_timeline_latex(
     *,
     group_by: str = "team",
     title: str = "Security Remediation Timeline",
+    taxonomy: Any = None,
 ) -> str:
     """Render a compact LaTeX schedule table fallback when PlantUML is unavailable."""
     from .summary import _latex_escape
@@ -545,7 +558,11 @@ def render_timeline_latex(
         r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Resolved / Planned} & "
         r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Status} \\",
     ])
-    for sec_name, grp in group_exposures(exposures, group_by=group_by if group_by != "none" else "team"):
+    for sec_name, grp in group_exposures(
+        exposures,
+        group_by=group_by if group_by != "none" else "team",
+        taxonomy=taxonomy,
+    ):
         for exp in grp:
             target_win = (
                 exp.resolved_at.isoformat()
@@ -568,6 +585,7 @@ def build_timeline_docutils_nodes(
     *,
     group_by: str = "team",
     title: str = "Security Remediation Timeline",
+    taxonomy: Any = None,
 ) -> List[nodes.Node]:
     """Build a pure docutils schedule table for Confluence / plain-text builders."""
     out: List[nodes.Node] = []
@@ -595,7 +613,11 @@ def build_timeline_docutils_nodes(
     tg += thead
 
     tbody = nodes.tbody()
-    for sec_name, grp in group_exposures(exposures, group_by=group_by if group_by != "none" else "team"):
+    for sec_name, grp in group_exposures(
+        exposures,
+        group_by=group_by if group_by != "none" else "team",
+        taxonomy=taxonomy,
+    ):
         for exp in grp:
             r = nodes.row()
             win_txt = (

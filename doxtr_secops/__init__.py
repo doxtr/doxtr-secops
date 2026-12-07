@@ -38,7 +38,7 @@ from .nodes import secops_summary_node, secops_timeline_svg_node
 from .renderers.summary import build_summary_docutils_nodes
 from .renderers.timeline import build_timeline_docutils_nodes
 
-__version__ = "0.1.5"
+__version__ = "0.2.0"
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +95,7 @@ def _visit_timeline_text(visitor: Any, node: nodes.Node) -> None:
         node["exposures"],
         group_by=node.get("group_by", "team"),
         title=node.get("title", "Security Remediation Timeline"),
+        taxonomy=node.get("taxonomy"),
     )
     visitor.add_text(f"[{node.get('title', 'Security Remediation Timeline')}: {len(node['exposures'])} items]\n")
     raise nodes.SkipNode
@@ -135,8 +136,14 @@ def setup(app: Any) -> Dict[str, Any]:
     add_config_value_if_missing(app, "doxtr_secops_period_resolver_hooks", [], "env", types=(list, tuple))
     add_config_value_if_missing(app, "doxtr_secops_business_days", None, "env")
     add_config_value_if_missing(app, "doxtr_secops_query_functions", {}, "env", types=(dict,))
+    add_config_value_if_missing(app, "doxtr_secops_criticality_map", {}, "env", types=(dict,))
+    add_config_value_if_missing(app, "doxtr_secops_environment_map", {}, "env", types=(dict,))
+    add_config_value_if_missing(app, "doxtr_secops_data_classification_map", {}, "env", types=(dict,))
+    add_config_value_if_missing(app, "doxtr_secops_priority_map", {}, "env", types=(dict,))
+    add_config_value_if_missing(app, "doxtr_secops_priority_weights", {}, "env", types=(dict,))
     add_config_value_if_missing(app, "doxtr_secops_autoload_theme_core", True, "env", types=(bool,))
     add_config_value_if_missing(app, "doxtr_secops_use_theme_core", "auto", "env")
+    add_config_value_if_missing(app, "doxtr_secops_confluence_svg", "auto", "env")
 
     _autoload_theme_core(app)
 

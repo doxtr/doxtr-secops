@@ -24,6 +24,7 @@ from .model import (
     TargetRecord,
     ValidationIssue,
 )
+from .taxonomy import parse_exposure_spec
 from .versions import (
     parse_affected_components,
     parse_affected_versions,
@@ -44,9 +45,26 @@ _HEADER_ALIASES: Dict[str, str] = {
     "dept": "department",
     "environment": "environment",
     "env": "environment",
+    "exposure": "exposure",
+    "network_exposure": "exposure",
+    "network_zone": "exposure",
+    "zones": "exposure",
     "components": "components",
     "component": "component",
     "criticality": "criticality",
+    "data_classification": "data_classification",
+    "data_class": "data_classification",
+    "data_sensitivity": "data_classification",
+    "classification": "data_classification",
+    "auth_boundary": "auth_boundary",
+    "auth": "auth_boundary",
+    "authentication": "auth_boundary",
+    "access": "auth_boundary",
+    "auth_level": "auth_boundary",
+    "compliance": "compliance",
+    "compliance_scope": "compliance",
+    "regulatory": "compliance",
+    "regulations": "compliance",
     "item_id": "item_id",
     "item_type": "item_type",
     "type": "item_type",
@@ -71,12 +89,25 @@ _HEADER_ALIASES: Dict[str, str] = {
     "kev": "kev",
     "cisa_kev": "kev",
     "epss": "epss",
+    "exploit_maturity": "exploit_maturity",
+    "exploit": "exploit_maturity",
+    "exploitability": "exploit_maturity",
+    "exploit_status": "exploit_maturity",
     "url": "url",
     "link": "url",
     "tags": "tags",
     "status": "status",
     "current_version": "current_version",
     "remediation_type": "remediation_type",
+    "compensating_control": "compensating_control",
+    "mitigation_strength": "compensating_control",
+    "control": "compensating_control",
+    "controls": "compensating_control",
+    "reachability": "reachability",
+    "reachable": "reachability",
+    "vex": "reachability",
+    "vex_status": "reachability",
+    "exploitability_context": "reachability",
     "reported_by": "reported_by",
     "started_at": "started_at",
     "resolved_at": "resolved_at",
@@ -87,7 +118,15 @@ _HEADER_ALIASES: Dict[str, str] = {
     "notes": "notes",
 }
 
-_REQUIRED_TARGET_COLS = ("target_id", "target_name", "team", "environment", "components")
+_REQUIRED_TARGET_COLS = (
+    "target_id",
+    "target_name",
+    "team",
+    "environment",
+    "exposure",
+    "components",
+    "criticality",
+)
 _REQUIRED_ITEM_COLS = ("item_id", "item_type", "title", "severity", "raised_at")
 _REQUIRED_REMEDIATION_COLS = ("item_id", "target_id", "status")
 
@@ -373,16 +412,30 @@ def _parse_targets(model: TableModel, source_label: str, issues: List[Validation
             )
         seen_ids.add(target_id)
         raw_components = vals.get("components", "")
+        raw_exposure = vals.get("exposure", "").strip()
+        parsed_exp = parse_exposure_spec(raw_exposure)
+        compliance_tokens = tuple(
+            tok.strip()
+            for tok in re.split(r"[;,]+", vals.get("compliance", ""))
+            if tok.strip()
+        )
         records.append(
             TargetRecord(
                 target_id=target_id,
                 target_name=vals.get("target_name", "") or target_id,
                 team=vals.get("team", ""),
                 department=vals.get("department", ""),
-                environment=vals.get("environment", ""),
+                environment=vals.get("environment", "").strip(),
+                exposure=parsed_exp.all_zones,
+                target_exposures=parsed_exp.target_zones,
+                component_exposures=parsed_exp.component_zones,
+                raw_exposure=raw_exposure,
                 components=parse_component_specs(raw_components),
                 raw_components=raw_components,
-                criticality=vals.get("criticality", "").lower(),
+                criticality=vals.get("criticality", "").strip(),
+                data_classification=vals.get("data_classification", "").strip(),
+                auth_boundary=vals.get("auth_boundary", "").strip(),
+                compliance=compliance_tokens,
                 row_number=row_num,
                 source=source_label,
             )
@@ -522,6 +575,7 @@ def _parse_items(model: TableModel, source_label: str, issues: List[ValidationIs
                 cwe=cwe,
                 kev=_parse_bool_str(vals.get("kev", "")),
                 epss=epss,
+                exploit_maturity=vals.get("exploit_maturity", "").strip(),
                 url=vals.get("url", ""),
                 tags=tags,
                 row_number=row_num,
@@ -590,6 +644,8 @@ def _parse_remediations(
                 planned_date=planned_date,
                 ticket=vals.get("ticket", ""),
                 notes=vals.get("notes", ""),
+                compensating_control=vals.get("compensating_control", "").strip(),
+                reachability=vals.get("reachability", "").strip(),
                 row_number=row_num,
                 source=source_label,
             )

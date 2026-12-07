@@ -169,6 +169,30 @@ def severity_to_tone(severity: str) -> str:
     return "secondary"
 
 
+def priority_to_tone(priority: str) -> str:
+    """Map canonical SSVC/P0–P3 priority tier to a Doxtr semantic tone name."""
+    low = (priority or "").strip().lower()
+    if low == "immediate":
+        return "danger"
+    if low == "urgent":
+        return "warning"
+    if low == "scheduled":
+        return "info"
+    return "secondary"
+
+
+def exposure_to_tone(max_exposure: str) -> str:
+    """Map highest network exposure zone to a Doxtr semantic tone name."""
+    low = (max_exposure or "").strip().lower()
+    if low == "internet":
+        return "danger"
+    if low in ("partner", "dmz"):
+        return "warning"
+    if low == "intranet":
+        return "info"
+    return "secondary"
+
+
 def status_to_tone(status: str, *, is_overdue: bool = False) -> str:
     """Map remediation status and overdue state to a Doxtr semantic tone name."""
     low = (status or "").strip().lower()

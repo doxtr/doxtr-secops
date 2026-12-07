@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
 import re
 import warnings
 from pathlib import Path
@@ -30,6 +31,7 @@ from .nodes import secops_summary_node, secops_timeline_svg_node
 from .periods import build_secops_period_context
 from .renderers.table import build_matrix_nodes, build_table_nodes
 from .renderers.timeline import build_roadmap_puml_nodes, can_use_roadmap_plantuml
+from .taxonomy import TaxonomyConfig
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +153,22 @@ def _resolve_and_load_dataset(
         if env is not None:
             env._doxtr_secops_cache = cache
 
+    taxonomy = TaxonomyConfig.from_config(config)
+    raw_weights = getattr(config, "doxtr_secops_priority_weights", None)
+    priority_weights = raw_weights if isinstance(raw_weights, dict) else None
+    tax_payload = json.dumps(
+        {
+            "criticality": getattr(config, "doxtr_secops_criticality_map", None) or {},
+            "environment": getattr(config, "doxtr_secops_environment_map", None) or {},
+            "data_classification": getattr(config, "doxtr_secops_data_classification_map", None) or {},
+            "priority": getattr(config, "doxtr_secops_priority_map", None) or {},
+            "weights": priority_weights or {},
+        },
+        sort_keys=True,
+        default=str,
+    )
+    tax_digest = hashlib.sha1(tax_payload.encode("utf-8")).hexdigest()[:12]
+
     cache_key = (
         repr(eff_source),
         str(eff_targets or ""),
@@ -159,6 +177,7 @@ def _resolve_and_load_dataset(
         str(docdir),
         eff_today.isoformat(),
         eff_grace,
+        tax_digest,
     )
 
     if cache_key in cache:
@@ -200,6 +219,8 @@ def _resolve_and_load_dataset(
             period_ctx=p_ctx,
             period_index=p_index,
             period_entries=p_entries,
+            taxonomy=taxonomy,
+            priority_weights=priority_weights,
         )
         cache[cache_key] = dataset
 
@@ -242,6 +263,17 @@ class SecopsViewDirective(Directive):
         "team": directives.unchanged,
         "department": directives.unchanged,
         "env": directives.unchanged,
+        "exposure": directives.unchanged,
+        "internet-facing": directives.unchanged,
+        "bridge": directives.unchanged,
+        "criticality": directives.unchanged,
+        "priority": directives.unchanged,
+        "data-classification": directives.unchanged,
+        "auth-boundary": directives.unchanged,
+        "compliance": directives.unchanged,
+        "exploit-maturity": directives.unchanged,
+        "compensating-control": directives.unchanged,
+        "reachability": directives.unchanged,
         "component": directives.unchanged,
         "target": directives.unchanged,
         "severity": directives.unchanged,
@@ -312,6 +344,17 @@ class SecopsViewDirective(Directive):
             "team": self.options.get("team"),
             "department": self.options.get("department"),
             "env": self.options.get("env"),
+            "exposure": self.options.get("exposure"),
+            "internet-facing": self.options.get("internet-facing"),
+            "bridge": self.options.get("bridge"),
+            "criticality": self.options.get("criticality"),
+            "priority": self.options.get("priority"),
+            "data-classification": self.options.get("data-classification"),
+            "auth-boundary": self.options.get("auth-boundary"),
+            "compliance": self.options.get("compliance"),
+            "exploit-maturity": self.options.get("exploit-maturity"),
+            "compensating-control": self.options.get("compensating-control"),
+            "reachability": self.options.get("reachability"),
             "component": self.options.get("component"),
             "target": self.options.get("target"),
             "severity": self.options.get("severity"),
@@ -329,11 +372,16 @@ class SecopsViewDirective(Directive):
                 filters,
                 query_expr=self.options.get("query"),
                 custom_functions=custom_funcs,
+                taxonomy=dataset.taxonomy,
             )
         except QueryError as exc:
             raise self.error(f"Invalid :query: expression: {exc}") from exc
 
-        exposures = sort_exposures(filtered, sort_by=self.options.get("sort"))
+        exposures = sort_exposures(
+            filtered,
+            sort_by=self.options.get("sort"),
+            taxonomy=dataset.taxonomy,
+        )
         group_by = (self.options.get("group-by") or ("team" if view == "summary" else "none")).strip().lower()
 
         link_resolver = SecopsLinkResolver(
@@ -360,6 +408,7 @@ class SecopsViewDirective(Directive):
                 extra_classes=extra_classes,
                 interactive=interactive,
                 table_id=table_id,
+                taxonomy=dataset.taxonomy,
             )
 
         if view == "matrix":
@@ -374,7 +423,11 @@ class SecopsViewDirective(Directive):
             )
 
         if view == "summary":
-            metrics = compute_summary_metrics(exposures, group_by=group_by)
+            metrics = compute_summary_metrics(
+                exposures,
+                group_by=group_by,
+                taxonomy=dataset.taxonomy,
+            )
             snode = secops_summary_node()
             snode["metrics"] = metrics
             snode["title"] = title or caption or ""
@@ -407,6 +460,7 @@ class SecopsViewDirective(Directive):
                 link_resolver=link_resolver,
                 today=dataset.today,
                 caption=caption,
+                taxonomy=dataset.taxonomy,
             )
 
         tl_node = secops_timeline_svg_node()
@@ -416,6 +470,7 @@ class SecopsViewDirective(Directive):
         tl_node["period_entries"] = dataset.period_entries
         tl_node["show_calendar_bands"] = show_bands
         tl_node["today"] = dataset.today
+        tl_node["taxonomy"] = dataset.taxonomy
         return [tl_node]
 
 
@@ -499,8 +554,8 @@ def secops_role(
         dataset = _try_get_or_load_dataset(env) if env is not None else None
         if dataset is None:
             return [nodes.literal("", target_text)], []
-        filtered = filter_exposures(dataset.exposures, flt)
-        metrics = compute_summary_metrics(filtered, group_by="none")
+        filtered = filter_exposures(dataset.exposures, flt, taxonomy=dataset.taxonomy)
+        metrics = compute_summary_metrics(filtered, group_by="none", taxonomy=dataset.taxonomy)
         ov = metrics.overall
         val = getattr(ov, metric_name, None)
         if metric_name == "closed_ratio":
