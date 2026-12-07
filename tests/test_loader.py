@@ -127,3 +127,123 @@ def test_load_glob_remediations_and_invalid_dates(tmp_path: Path):
     )
     assert len(loaded.remediations) == 2
     assert any(i.code == "invalid_date" for i in loaded.issues)
+
+
+def test_load_fods_workbook_with_validations_and_annotations(tmp_path: Path):
+    fods_path = tmp_path / "tracker.fods"
+    fods_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+                 xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+                 xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+                 office:mimetype="application/vnd.oasis.opendocument.spreadsheet"
+                 office:version="1.2">
+  <office:body>
+    <office:spreadsheet>
+      <table:content-validations>
+        <table:content-validation table:name="val_status" table:allow-empty-cell="true"
+                                  table:display-list="unsorted"
+                                  table:condition="of:cell-content-is-in-list(&quot;unpatched&quot;;&quot;patched&quot;)"/>
+      </table:content-validations>
+      <table:table table:name="README">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>Instructions</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+      <table:table table:name="Targets">
+        <table:table-row>
+          <table:table-cell office:value-type="string">
+            <office:annotation><text:p>Unique target identifier</text:p></office:annotation>
+            <text:p>target_id</text:p>
+          </table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>target_name</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>team</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>environment</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>components</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>edge-gw</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>Edge Gateway</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>Routing</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>prod</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>nginx:1.25.3</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+      <table:table table:name="Items">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>item_id</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>item_type</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>title</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>severity</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>affected_components</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>affected_versions</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>raised_at</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>CVE-2026-1001</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>cve</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>HTTP/2 DoS</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>high</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>nginx</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>&lt;1.25.4</text:p></table:table-cell>
+          <table:table-cell office:value-type="date" office:date-value="2026-09-10"><text:p>2026-09-10</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+      <table:table table:name="Remediations">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>item_id</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>target_id</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>status</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>resolved_at</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>CVE-2026-1001</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>edge-gw</text:p></table:table-cell>
+          <table:table-cell office:value-type="string" table:content-validation-name="val_status"><text:p>patched</text:p></table:table-cell>
+          <table:table-cell office:value-type="date" office:date-value="2026-09-15"><text:p>2026-09-15</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+      <table:table table:name="_lists">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>unpatched</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>
+    </office:spreadsheet>
+  </office:body>
+</office:document>
+""",
+        encoding="utf-8",
+    )
+    loaded = load_secops_tables(fods_path)
+    assert len(loaded.targets) == 1
+    assert loaded.targets[0].target_id == "edge-gw"
+    assert len(loaded.items) == 1
+    assert loaded.items[0].raised_at == datetime.date(2026, 9, 10)
+    assert len(loaded.remediations) == 1
+    assert loaded.remediations[0].status == "patched"
+    assert not loaded.issues
+
+
+def test_load_tsv_directory(tmp_path: Path):
+    d = tmp_path / "secops_tsv"
+    d.mkdir()
+    (d / "targets.tsv").write_text(
+        "target_id\ttarget_name\tteam\tenvironment\tcomponents\n"
+        "edge-gw\tEdge Gateway\tRouting\tprod\tnginx:1.25.3\n",
+        encoding="utf-8",
+    )
+    (d / "items.tsv").write_text(
+        "item_id\titem_type\ttitle\tseverity\traised_at\n"
+        "RISK-1\trisk\tTLS rotation\tlow\t2026-09-01\n",
+        encoding="utf-8",
+    )
+    (d / "remediations.tsv").write_text(
+        "item_id\ttarget_id\tstatus\n"
+        "RISK-1\tedge-gw\tin_progress\n",
+        encoding="utf-8",
+    )
+    loaded = load_secops_tables(d)
+    assert len(loaded.targets) == 1
+    assert len(loaded.items) == 1
+    assert len(loaded.remediations) == 1
+    assert not loaded.issues

@@ -6,6 +6,8 @@ import datetime
 import glob
 import os
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -180,13 +182,16 @@ def _get_workbook_sheet_names(path: Path) -> List[str]:
         finally:
             wb.close()
     if ext in _ODS_FORMATS:
-        from odf.opendocument import load as odf_load
-        from odf.table import Table as OdfTable
-
-        doc = odf_load(str(path))
+        table_tag = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}table"
+        name_attr = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}name"
+        if ext == ".ods":
+            with zipfile.ZipFile(path, "r") as zf:
+                root = ET.fromstring(zf.read("content.xml"))
+        else:
+            root = ET.parse(path).getroot()
         names: List[str] = []
-        for tbl in doc.spreadsheet.getElementsByType(OdfTable):
-            name = tbl.getAttribute("name")
+        for tbl in root.iter(table_tag):
+            name = tbl.get(name_attr)
             if name:
                 names.append(str(name))
         return names
