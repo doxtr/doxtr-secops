@@ -4,20 +4,94 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from doxtr_data_core import get_merged_period_config
 from doxtr_data_core.periods import (
+    _NAME_COL_ALIASES,
     PeriodExprError,
     ResolutionContext,
     Window,
+    _find_col_index,
     _invoke_calendar_loader,
     _resolve_calendar_file,
     build_period_name_index,
     default_calendar_loader,
     make_resolution_context,
     resolve_period_token,
+    unmerge_table,
 )
+
+_SPRINT_KIND_RE = re.compile(r"(?:^|[^a-z])(?:sprints?|iterations?)(?:$|[^a-z])")
+_PI_KIND_RE = re.compile(r"(?:^|[^a-z])(?:pis?|program[\s_-]+increments?)(?:$|[^a-z])")
+_ROW_GROUP_COL_ALIASES: Tuple[str, ...] = ("row_group", "rowgroup", "group", "kind", "role")
+
+
+def classify_period_kind(label: Optional[str]) -> str:
+    """Normalize a calendar key, explicit kind/role, section, or row_group to ``"pi"``, ``"sprint"``, or ``""``."""
+    low = (label or "").strip().lower()
+    if not low:
+        return ""
+    if _SPRINT_KIND_RE.search(low):
+        return "sprint"
+    if _PI_KIND_RE.search(low):
+        return "pi"
+    return ""
+
+
+def _load_row_group_map(abspath: str, spec_dict: Dict[str, Any]) -> Dict[str, str]:
+    """Read optional ``row_group`` / ``kind`` metadata keyed by normalized period name."""
+    try:
+        from doxtr_data_core.readers import load_table_from_file
+
+        model = load_table_from_file(
+            abspath,
+            format=spec_dict.get("format", "auto"),
+            sheet=spec_dict.get("sheet"),
+            cell_range=spec_dict.get("cell_range"),
+            header_rows=spec_dict.get("header_rows"),
+            evaluate_formulas=spec_dict.get("evaluate_formulas", True),
+        )
+        if model.has_merges:
+            model = unmerge_table(model, "repeat")
+        if not model.headers and model.rows and spec_dict.get("header_rows") is None:
+            first_row = model.rows.pop(0)
+            first_row.is_header = True
+            for cell in first_row.cells:
+                cell.is_header = True
+            model.headers.append(first_row)
+        if not model.rows:
+            return {}
+        headers = model.header_names
+        name_idx = _find_col_index(
+            headers,
+            spec_dict.get("name_column"),
+            (*_NAME_COL_ALIASES, "label"),
+            required=False,
+            label="name",
+        )
+        group_idx = _find_col_index(
+            headers,
+            None,
+            _ROW_GROUP_COL_ALIASES,
+            required=False,
+            label="row_group",
+        )
+        if name_idx is None or group_idx is None:
+            return {}
+        mapping: Dict[str, str] = {}
+        for row in model.rows:
+            cells = row.cells
+            if name_idx >= len(cells) or group_idx >= len(cells):
+                continue
+            r_name = (cells[name_idx].raw or "").strip().lower()
+            r_group = (cells[group_idx].raw or "").strip()
+            if r_name and r_group:
+                mapping[r_name] = r_group
+        return mapping
+    except Exception:
+        return {}
 
 
 def _merge_secops_period_config(
@@ -66,12 +140,15 @@ def collect_calendar_entries(
         spec_file = spec_dict.get("file")
         if not spec_file:
             continue
+        raw_explicit = str(spec_dict.get("kind") or spec_dict.get("role") or "").strip()
+        explicit_kind = (classify_period_kind(raw_explicit) or raw_explicit.lower()) if raw_explicit else ""
         abspath = os.path.abspath(_resolve_calendar_file(spec_file, ctx))
         target_key = (
             abspath,
             str(spec_dict.get("sheet") or ""),
             str(spec_dict.get("cell_range") or ""),
             str(spec_dict.get("section") or ""),
+            explicit_kind,
         )
         if target_key in seen_targets:
             continue
@@ -88,12 +165,35 @@ def collect_calendar_entries(
 
         section = spec_dict.get("section")
         want = section.strip().lower() if section else None
+        key_kind = classify_period_kind(str(key or ""))
+        has_section_filter = want is not None
+        row_group_map: Optional[Dict[str, str]] = None
+
         for row in rows:
             r_name, r_start, r_end = row[0], row[1], row[2]
             r_sec = str(row[3]).strip() if len(row) > 3 and row[3] is not None else ""
             if want is not None and r_sec.lower() != want:
                 continue
-            entries.append((r_name, r_start, r_end, r_sec))
+            r_group = str(row[4]).strip() if len(row) > 4 and row[4] is not None else ""
+
+            if explicit_kind:
+                norm_kind = explicit_kind
+            else:
+                sec_kind = classify_period_kind(r_sec)
+                if has_section_filter:
+                    norm_kind = key_kind or sec_kind
+                else:
+                    norm_kind = sec_kind
+                if not norm_kind:
+                    if not r_group and loader is default_calendar_loader:
+                        if row_group_map is None:
+                            row_group_map = _load_row_group_map(abspath, spec_dict)
+                        r_group = row_group_map.get((r_name or "").strip().lower(), "")
+                    norm_kind = classify_period_kind(r_group)
+                if not norm_kind and not has_section_filter:
+                    norm_kind = key_kind
+
+            entries.append((r_name, r_start, r_end, norm_kind or r_sec))
 
     return entries
 

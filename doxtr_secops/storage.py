@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import AbstractSet, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .model import CLOSED_STATUSES, OPEN_STATUSES, ItemRecord, RemediationRecord
+from .periods import classify_period_kind
 
 REMEDIATION_CSV_HEADERS: Tuple[str, ...] = (
     "item_id",
@@ -237,7 +238,16 @@ def parse_planned_pi_sprint(
     if not text:
         return "", ""
 
-    entry_by_low = {name.strip().lower(): (name.strip(), start, end, sec.strip().lower()) for name, start, end, sec in period_entries if name.strip()}
+    entry_by_low: Dict[str, Tuple[str, datetime.date, datetime.date, str]] = {}
+    for name, start, end, sec in period_entries:
+        clean_name = name.strip()
+        if not clean_name:
+            continue
+        kind = classify_period_kind(sec) or (sec or "").strip().lower()
+        low = clean_name.lower()
+        prev = entry_by_low.get(low)
+        if prev is None or (prev[3] not in ("pi", "sprint") and kind in ("pi", "sprint")):
+            entry_by_low[low] = (clean_name, start, end, kind)
     pi_entries = [(n, s, e) for n, s, e, sec in entry_by_low.values() if sec == "pi"]
 
     def _enclosing_pi(sprint_name: str) -> str:

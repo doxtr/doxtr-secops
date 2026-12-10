@@ -33,6 +33,7 @@ from .model import (
     TargetRecord,
 )
 from .scoring import get_dampener_weights
+from .periods import classify_period_kind
 from .storage import (
     apply_lifecycle_timestamps,
     compute_remediation_fingerprint,
@@ -268,9 +269,17 @@ def _build_period_dropdown_values(dataset: SecopsDataset) -> List[str]:
     entries = list(dataset.period_entries or ())
     if not entries:
         return []
-    pis = [(n, s, e) for n, s, e, sec in entries if sec.strip().lower() == "pi"]
-    sprints = [(n, s, e) for n, s, e, sec in entries if sec.strip().lower() == "sprint"]
-    other = [n for n, _s, _e, sec in entries if sec.strip().lower() not in ("pi", "sprint")]
+    pis: List[Tuple[str, datetime.date, datetime.date]] = []
+    sprints: List[Tuple[str, datetime.date, datetime.date]] = []
+    other: List[str] = []
+    for n, s, e, sec in entries:
+        kind = classify_period_kind(sec) or (sec or "").strip().lower()
+        if kind == "pi":
+            pis.append((n, s, e))
+        elif kind == "sprint":
+            sprints.append((n, s, e))
+        else:
+            other.append(n)
 
     values: List[str] = []
     seen = set()

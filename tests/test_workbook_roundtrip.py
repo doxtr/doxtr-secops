@@ -11,7 +11,7 @@ import openpyxl
 from doxtr_secops.cli.main import load_dataset_from_project_config
 from doxtr_secops.config import load_secops_config
 from doxtr_secops.cve_cache import OfflineCveCache
-from doxtr_secops.workbook import export_team_workbooks, ingest_workbooks
+from doxtr_secops.workbook import _build_period_dropdown_values, export_team_workbooks, ingest_workbooks
 
 
 def _setup_hub_repo(root: Path) -> Path:
@@ -248,3 +248,126 @@ def test_ingest_rejects_tampering_bad_target_and_stale_conflicts(tmp_path: Path)
     rep_forced = ingest_workbooks(stale_xlsx, config=cfg, dataset=ds_newer, force=True)
     assert rep_forced.ok is True
     assert rep_forced.updated_remediations == 1
+
+
+def test_shared_roadmap_calendars_workbook_roundtrip_and_dropdowns(tmp_path: Path):
+    root = tmp_path / "repo"
+    (root / "catalog").mkdir(parents=True)
+    (root / "shared").mkdir(parents=True)
+    (root / "data" / "remediations" / "payments-art").mkdir(parents=True)
+    (root / "inbox").mkdir()
+    (root / "outbox").mkdir()
+
+    (root / "shared" / "pi-periods.csv").write_text(
+        "section,name,start,end,row_group,link\n"
+        "PI Rhythm,PI27-01,2026-11-09,2027-01-29,pi,\n",
+        encoding="utf-8",
+    )
+    (root / "shared" / "pi-sprints.csv").write_text(
+        "section,name,start,end,row_group,link\n"
+        "PI Sprints,PI27-01-S6,2027-01-18,2027-01-29,sprint,\n",
+        encoding="utf-8",
+    )
+    (root / "secops.toml").write_text(
+        """
+[paths]
+targets = "catalog/assets.yaml"
+items = "data/items.csv"
+remediations = "data/remediations"
+remediations_dir = "data/remediations"
+inbox = "inbox"
+outbox = "outbox"
+
+[settings]
+id_prefix = "SEC"
+grace_days = 14
+today = "2027-01-15"
+
+[calendars]
+pi = { file = "shared/pi-periods.csv", section = "PI Rhythm" }
+sprint = { file = "shared/pi-sprints.csv", section = "PI Sprints" }
+""",
+        encoding="utf-8",
+    )
+    (root / "catalog" / "assets.yaml").write_text(
+        """
+value_streams:
+  - name: Digital Commerce
+    arts:
+      - name: Payments ART
+        teams:
+          - name: Checkout
+            targets:
+              - target_id: checkout-api
+                target_name: Checkout API
+                environment: prod
+                exposure: internet
+                criticality: CR1
+                components: { envoy: "1.30.1", openssl: "3.2.1" }
+""",
+        encoding="utf-8",
+    )
+    (root / "data" / "items.csv").write_text(
+        "item_id,item_type,title,severity,affected_components,affected_versions,fixed_version,raised_at,due_date,owner_team\n"
+        "RISK-001,risk,Envoy tuning,low,envoy,<1.30.2,1.30.2,2027-01-05,,\n"
+        "RISK-002,risk,TLS renewal,medium,openssl,<3.2.2,3.2.2,2027-01-05,,\n",
+        encoding="utf-8",
+    )
+    (root / "data" / "remediations" / "payments-art" / "team-checkout.csv").write_text(
+        "item_id,target_id,component,status,current_version,remediation_type,compensating_control,reachability,reported_by,started_at,resolved_at,planned_pi,planned_sprint,planned_date,ticket,notes\n"
+        "RISK-001,checkout-api,envoy,unpatched,1.30.1,,none,assumed,Checkout,,,PI27-01,,,CHK-1,PI-level plan\n"
+        "RISK-002,checkout-api,openssl,in_progress,3.2.1,,none,assumed,Checkout,2027-01-10,,PI27-01,PI27-01-S6,,CHK-2,Sprint-level plan\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_secops_config(root / "secops.toml")
+    ds = load_dataset_from_project_config(cfg)
+
+    dropdown = _build_period_dropdown_values(ds)
+    assert dropdown == ["PI27-01 / PI27-01-S6", "PI27-01"]
+
+    exported = export_team_workbooks(ds, out_dir=cfg.outbox_dir_path, teams=["Checkout"])
+    assert len(exported) == 1
+    wb_path = exported[0].path
+
+    wb = openpyxl.load_workbook(wb_path)
+    try:
+        ws_lists = wb["_lists"]
+        periods_col = next(
+            c for c in range(1, ws_lists.max_column + 1) if ws_lists.cell(row=1, column=c).value == "periods"
+        )
+        list_vals = [
+            ws_lists.cell(row=r, column=periods_col).value
+            for r in range(2, ws_lists.max_row + 1)
+            if ws_lists.cell(row=r, column=periods_col).value is not None
+        ]
+        assert list_vals == ["PI27-01 / PI27-01-S6", "PI27-01"]
+    finally:
+        wb.close()
+
+    # Exporting and running ingest --dry-run immediately must report 0 changes & 0 errors
+    dry_report = ingest_workbooks(wb_path, config=cfg, dataset=ds, dry_run=True)
+    assert dry_report.ok is True
+    assert len(dry_report.changes) == 0
+    assert dry_report.unchanged_rows == 2
+
+    # Editing Risk-001 cell to standalone sprint token "PI27-01-S6" infers enclosing PI "PI27-01"
+    wb_edit = openpyxl.load_workbook(wb_path)
+    ws_q = wb_edit["Action Queue"]
+    hdr_row = next(r for r in range(1, ws_q.max_row + 1) if ws_q.cell(row=r, column=1).value == "item_id")
+    cols = {str(ws_q.cell(row=hdr_row, column=c).value): c for c in range(1, ws_q.max_column + 1)}
+    for r in range(hdr_row + 1, ws_q.max_row + 1):
+        if ws_q.cell(row=r, column=cols["item_id"]).value == "RISK-001":
+            ws_q.cell(row=r, column=cols["planned_pi_sprint"]).value = "PI27-01-S6"
+    edited_xlsx = cfg.inbox_dir_path / "team-checkout.xlsx"
+    wb_edit.save(edited_xlsx)
+    wb_edit.close()
+
+    apply_report = ingest_workbooks(edited_xlsx, config=cfg, dataset=ds)
+    assert apply_report.ok is True
+    assert apply_report.updated_remediations == 1
+
+    ds_after = load_dataset_from_project_config(cfg)
+    exp1 = next(e for e in ds_after.exposures if e.item.item_id == "RISK-001")
+    assert exp1.planned_pi == "PI27-01"
+    assert exp1.planned_sprint == "PI27-01-S6"
