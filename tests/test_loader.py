@@ -18,9 +18,9 @@ def _write_sample_csv_dir(base: Path) -> Path:
     d = base / "secops_csv"
     d.mkdir(parents=True, exist_ok=True)
     (d / "targets.csv").write_text(
-        "target_id,target_name,team,department,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
-        "edge-gw,Customer Gateway,Edge Routing,Platform,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS;ISO27001\n"
-        "lab-proxy,Homelab Proxy,Homelab,,homelab,intranet,nginx:1.24.0,medium (CR2),internal,corp_sso,\n",
+        "target_id,target_name,team,value_stream,art,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
+        "edge-gw,Customer Gateway,Edge Routing,Digital Commerce,Platform ART,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS;ISO27001\n"
+        "lab-proxy,Homelab Proxy,Homelab,,,homelab,intranet,nginx:1.24.0,medium (CR2),internal,corp_sso,\n",
         encoding="utf-8",
     )
     (d / "items.csv").write_text(
@@ -55,6 +55,8 @@ def test_load_csv_directory(tmp_path: Path):
     assert cve_item.exploit_maturity == "active"
 
     t_edge = loaded.targets[0]
+    assert t_edge.value_stream == "Digital Commerce"
+    assert t_edge.art == "Platform ART"
     assert t_edge.exposure == ("internet", "intranet")
     assert t_edge.is_internet_facing is True
     assert t_edge.is_network_bridge is True

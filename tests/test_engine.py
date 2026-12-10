@@ -28,10 +28,10 @@ def _create_full_scenario(tmp_path: Path):
     d = tmp_path / "data"
     d.mkdir()
     (d / "targets.csv").write_text(
-        "target_id,target_name,team,department,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
-        "corp-gw,Customer Gateway,Edge Routing,Platform,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS\n"
-        "idp-core,Customer Auth Cloud,Identity Platform,Security,prod,internet,pingfederate:11.2.0,CR0,restricted,customer_auth,SOC2\n"
-        "lab-nas,Homelab NAS,Homelab,,homelab,intranet,nginx:1.24.0,CR3,internal,corp_sso,\n",
+        "target_id,target_name,team,value_stream,art,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
+        "corp-gw,Customer Gateway,Edge Routing,Digital Commerce,Core Platform ART,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS\n"
+        "idp-core,Customer Auth Cloud,Identity Platform,Digital Commerce,Trust ART,prod,internet,pingfederate:11.2.0,CR0,restricted,customer_auth,SOC2\n"
+        "lab-nas,Homelab NAS,Homelab,,,homelab,intranet,nginx:1.24.0,CR3,internal,corp_sso,\n",
         encoding="utf-8",
     )
     (d / "items.csv").write_text(
@@ -126,7 +126,16 @@ def test_engine_exposure_synthesis_ttf_overdue_and_metrics(tmp_path: Path):
     assert len(q_new) == 1
     assert q_new[0].item.item_id == "INC-009"
 
-    # Grouping & sorting
+    # Grouping, SAFe filters & sorting
+    vs_dc = filter_exposures(ds.exposures, {"value-stream": "Digital Commerce"})
+    assert all(e.target.value_stream == "Digital Commerce" for e in vs_dc)
+    art_trust = filter_exposures(ds.exposures, {"art": "Trust ART"})
+    assert all(e.target.target_id == "idp-core" for e in art_trust)
+    grouped_art = group_exposures(ds.exposures, group_by="art")
+    assert any(name == "Core Platform ART" for name, _ in grouped_art)
+    grouped_vs = group_exposures(ds.exposures, group_by="vs")
+    assert any(name == "Digital Commerce" for name, _ in grouped_vs)
+
     sorted_desc = sort_exposures(ds.exposures, sort_by="-severity,item_id")
     assert sorted_desc[0].item.severity == "critical"
     sorted_prio = sort_exposures(ds.exposures, sort_by="-priority,-priority_score")

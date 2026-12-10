@@ -18,24 +18,31 @@ from sphinx.util import logging
 from doxtr_data_core import get_merged_query_functions
 from doxtr_data_core.query import QueryError
 
+from .config import SecopsProjectConfig, find_secops_config, load_secops_config
 from .engine import (
     build_dataset,
     compute_summary_metrics,
+    compute_target_health,
     filter_exposures,
     sort_exposures,
 )
 from .links import DEFAULT_CVE_URL_TEMPLATE, SecopsLinkResolver
 from .loader import load_secops_tables
 from .model import CVE_ID_RE, SecopsDataset, ValidationIssue
-from .nodes import secops_summary_node, secops_timeline_svg_node
+from .nodes import (
+    secops_app_health_node,
+    secops_filter_bar_node,
+    secops_summary_node,
+    secops_timeline_svg_node,
+)
 from .periods import build_secops_period_context
-from .renderers.table import build_matrix_nodes, build_table_nodes
+from .renderers.table import build_matrix_nodes, build_table_nodes, build_top_actions_nodes
 from .renderers.timeline import build_roadmap_puml_nodes, can_use_roadmap_plantuml
 from .taxonomy import TaxonomyConfig
 
 logger = logging.getLogger(__name__)
 
-_VALID_VIEWS = frozenset({"table", "matrix", "summary", "timeline"})
+_VALID_VIEWS = frozenset({"table", "matrix", "summary", "timeline", "top-actions", "app-health"})
 _VALID_RENDERERS = frozenset({"auto", "plantuml", "svg"})
 _METRIC_ROLE_RE = re.compile(r"^metric:([a-zA-Z0-9_]+)(?:\(([^)]*)\))?$")
 
@@ -118,6 +125,26 @@ def _emit_validation_issues(
         raise ExtensionError(f"doxtr-secops strict validation failed: {summary}")
 
 
+def _resolve_project_config(config: Any, srcdir: Path) -> Optional[SecopsProjectConfig]:
+    explicit_cfg = getattr(config, "doxtr_secops_config", None) if config is not None else None
+    if explicit_cfg:
+        cp = Path(str(explicit_cfg))
+        if not cp.is_absolute():
+            cp = (srcdir / cp).resolve()
+        return load_secops_config(cp)
+    has_explicit_src = bool(
+        config is not None
+        and (
+            getattr(config, "doxtr_secops_source", None)
+            or getattr(config, "doxtr_secops_targets", None)
+        )
+    )
+    if has_explicit_src:
+        return None
+    found = find_secops_config(srcdir)
+    return load_secops_config(found) if found is not None else None
+
+
 def _resolve_and_load_dataset(
     env: Any,
     *,
@@ -131,21 +158,42 @@ def _resolve_and_load_dataset(
     location: Any = None,
 ) -> SecopsDataset:
     config = getattr(env, "config", None)
+    srcdir = Path(str(getattr(env, "srcdir", "."))).resolve()
+    docname = getattr(env, "docname", "index")
+    docdir = (srcdir / docname).parent
+
+    proj_cfg = _resolve_project_config(config, srcdir)
+
     eff_source = source if source is not None else getattr(config, "doxtr_secops_source", None)
     eff_targets = targets if targets is not None else getattr(config, "doxtr_secops_targets", None)
     eff_items = items if items is not None else getattr(config, "doxtr_secops_items", None)
     eff_rems = remediations if remediations is not None else getattr(config, "doxtr_secops_remediations", None)
 
-    cfg_today = _parse_iso_date_opt(getattr(config, "doxtr_secops_today", None), "doxtr_secops_today")
+    if proj_cfg is not None:
+        if not eff_source and not eff_targets and proj_cfg.source:
+            eff_source = proj_cfg.source
+        if not eff_targets and proj_cfg.targets and not eff_source:
+            eff_targets = proj_cfg.targets
+        if not eff_items and proj_cfg.items and not eff_source:
+            eff_items = proj_cfg.items
+        if not eff_rems and proj_cfg.remediations and not eff_source:
+            eff_rems = proj_cfg.remediations
+
+    cfg_today_raw = getattr(config, "doxtr_secops_today", None)
+    if not cfg_today_raw and proj_cfg is not None and proj_cfg.today:
+        cfg_today_raw = proj_cfg.today
+    cfg_today = _parse_iso_date_opt(cfg_today_raw, "doxtr_secops_today")
     eff_today = today or cfg_today or datetime.date.today()
 
-    cfg_grace = int(getattr(config, "doxtr_secops_grace_days", 14) or 14)
-    eff_grace = grace_days if grace_days is not None else cfg_grace
+    cfg_grace = getattr(config, "doxtr_secops_grace_days", None)
+    if cfg_grace is None and proj_cfg is not None:
+        cfg_grace = proj_cfg.grace_days
+    eff_grace = int(grace_days if grace_days is not None else (cfg_grace if cfg_grace is not None else 14))
 
-    srcdir = Path(str(getattr(env, "srcdir", ".")))
-    docname = getattr(env, "docname", "index")
-    docdir = (srcdir / docname).parent
-    base_dirs = (docdir, srcdir)
+    base_dirs_list: List[Path] = [docdir, srcdir]
+    if proj_cfg is not None and proj_cfg.root_dir not in base_dirs_list:
+        base_dirs_list.append(proj_cfg.root_dir)
+    base_dirs = tuple(base_dirs_list)
 
     cache = getattr(env, "_doxtr_secops_cache", None)
     if not isinstance(cache, dict):
@@ -153,15 +201,25 @@ def _resolve_and_load_dataset(
         if env is not None:
             env._doxtr_secops_cache = cache
 
-    taxonomy = TaxonomyConfig.from_config(config)
-    raw_weights = getattr(config, "doxtr_secops_priority_weights", None)
+    crit_map = getattr(config, "doxtr_secops_criticality_map", None) or (proj_cfg.criticality_map if proj_cfg else {})
+    env_map = getattr(config, "doxtr_secops_environment_map", None) or (proj_cfg.environment_map if proj_cfg else {})
+    dc_map = getattr(config, "doxtr_secops_data_classification_map", None) or (proj_cfg.data_classification_map if proj_cfg else {})
+    prio_map = getattr(config, "doxtr_secops_priority_map", None) or (proj_cfg.priority_map if proj_cfg else {})
+    taxonomy = TaxonomyConfig.from_config(
+        config,
+        criticality_map=crit_map or None,
+        environment_map=env_map or None,
+        data_classification_map=dc_map or None,
+        priority_map=prio_map or None,
+    )
+    raw_weights = getattr(config, "doxtr_secops_priority_weights", None) or (proj_cfg.priority_weights if proj_cfg else None)
     priority_weights = raw_weights if isinstance(raw_weights, dict) else None
     tax_payload = json.dumps(
         {
-            "criticality": getattr(config, "doxtr_secops_criticality_map", None) or {},
-            "environment": getattr(config, "doxtr_secops_environment_map", None) or {},
-            "data_classification": getattr(config, "doxtr_secops_data_classification_map", None) or {},
-            "priority": getattr(config, "doxtr_secops_priority_map", None) or {},
+            "criticality": crit_map or {},
+            "environment": env_map or {},
+            "data_classification": dc_map or {},
+            "priority": prio_map or {},
             "weights": priority_weights or {},
         },
         sort_keys=True,
@@ -175,6 +233,7 @@ def _resolve_and_load_dataset(
         str(eff_items or ""),
         str(eff_rems or ""),
         str(docdir),
+        str(proj_cfg.root_dir) if proj_cfg else "",
         eff_today.isoformat(),
         eff_grace,
         tax_digest,
@@ -203,11 +262,24 @@ def _resolve_and_load_dataset(
             note_dependency=_note_dep,
         )
 
+        extra_cals: Dict[str, Any] = {}
+        if proj_cfg is not None and proj_cfg.period_calendars:
+            for ck, cv in proj_cfg.period_calendars.items():
+                if isinstance(cv, dict) and cv.get("file"):
+                    c_copy = dict(cv)
+                    resolved_f = proj_cfg.resolve_path(str(c_copy["file"]))
+                    if resolved_f is not None:
+                        c_copy["file"] = str(resolved_f)
+                    extra_cals[ck] = c_copy
+                else:
+                    extra_cals[ck] = cv
+
         p_ctx, p_index, p_entries = build_secops_period_context(
             config,
             srcdir=str(srcdir),
             docdir=str(Path(docname).parent),
             today=eff_today,
+            extra_calendars=extra_cals or None,
             note_dependency=_note_dep,
             warn=lambda msg: logger.warning(msg, location=location),
         )
@@ -224,8 +296,8 @@ def _resolve_and_load_dataset(
         )
         cache[cache_key] = dataset
 
-    eff_strict = bool(strict or getattr(config, "doxtr_secops_strict", False))
-    fail_on = getattr(config, "doxtr_secops_fail_on", ()) or ()
+    eff_strict = bool(strict or getattr(config, "doxtr_secops_strict", False) or (proj_cfg.strict if proj_cfg else False))
+    fail_on = getattr(config, "doxtr_secops_fail_on", ()) or (proj_cfg.fail_on if proj_cfg else ())
     _emit_validation_issues(
         dataset.issues,
         env,
@@ -261,7 +333,9 @@ class SecopsViewDirective(Directive):
         "type": directives.unchanged,
         "state": directives.unchanged,
         "team": directives.unchanged,
-        "department": directives.unchanged,
+        "value-stream": directives.unchanged,
+        "vs": directives.unchanged,
+        "art": directives.unchanged,
         "env": directives.unchanged,
         "exposure": directives.unchanged,
         "internet-facing": directives.unchanged,
@@ -290,6 +364,9 @@ class SecopsViewDirective(Directive):
         "caption": directives.unchanged,
         "class": directives.class_option,
         "interactive": directives.unchanged,
+        "top-n": directives.positive_int,
+        "facets": directives.unchanged,
+        "scope": directives.unchanged,
         "today": directives.unchanged,
         "grace-days": directives.nonnegative_int,
         "strict": directives.flag,
@@ -342,7 +419,8 @@ class SecopsViewDirective(Directive):
             "type": self.options.get("type"),
             "state": self.options.get("state"),
             "team": self.options.get("team"),
-            "department": self.options.get("department"),
+            "value-stream": self.options.get("value-stream") or self.options.get("vs"),
+            "art": self.options.get("art"),
             "env": self.options.get("env"),
             "exposure": self.options.get("exposure"),
             "internet-facing": self.options.get("internet-facing"),
@@ -394,6 +472,8 @@ class SecopsViewDirective(Directive):
             bool(getattr(config, "doxtr_secops_interactive", True)),
         )
         extra_classes = self.options.get("class") or []
+        scope = (self.options.get("scope") or "default").strip() or "default"
+        facets = (self.options.get("facets") or "").strip()
         raw_id = f"{docname}:{self.lineno}:{view}:{title}"
         table_id = hashlib.sha1(raw_id.encode("utf-8")).hexdigest()[:10]
 
@@ -409,7 +489,51 @@ class SecopsViewDirective(Directive):
                 interactive=interactive,
                 table_id=table_id,
                 taxonomy=dataset.taxonomy,
+                scope=scope,
+                facets=facets,
             )
+
+        if view == "top-actions":
+            top_n = int(self.options.get("top-n") or 3)
+            return build_top_actions_nodes(
+                exposures,
+                top_n=top_n,
+                group_by=group_by,
+                link_resolver=link_resolver,
+                title=title or "What Each Team Must Do First",
+                caption=caption,
+                extra_classes=extra_classes,
+                interactive=interactive,
+                table_id=table_id,
+                taxonomy=dataset.taxonomy,
+                scope=scope,
+                facets=facets,
+            )
+
+        if view == "app-health":
+            target_pool = list(dataset.targets.values())
+            # Narrow target pool using target/team/vs/art/env directive filters
+            flt_targets = []
+            for tg in target_pool:
+                if filters.get("team") and tg.team.lower() not in {x.strip().lower() for x in filters["team"].split(",")}:
+                    continue
+                if filters.get("art") and tg.art.lower() not in {x.strip().lower() for x in filters["art"].split(",")}:
+                    continue
+                if filters.get("value-stream") and tg.value_stream.lower() not in {x.strip().lower() for x in filters["value-stream"].split(",")}:
+                    continue
+                if filters.get("target") and tg.target_id.lower() not in {x.strip().lower() for x in filters["target"].split(",")} and tg.target_name.lower() not in {x.strip().lower() for x in filters["target"].split(",")}:
+                    continue
+                flt_targets.append(tg)
+            health_items = compute_target_health(
+                exposures,
+                targets=flt_targets if not any(filters.get(k) for k in ("state", "priority", "severity", "kev", "overdue", "type", "pi", "sprint")) else None,
+                taxonomy=dataset.taxonomy,
+            )
+            hnode = secops_app_health_node()
+            hnode["health_items"] = health_items
+            hnode["title"] = title or caption or ""
+            hnode["scope"] = scope
+            return [hnode]
 
         if view == "matrix":
             return build_matrix_nodes(
@@ -498,6 +622,44 @@ class SecopsTimelineDirective(SecopsViewDirective):
     default_view = "timeline"
 
 
+class SecopsTopActionsDirective(SecopsViewDirective):
+    """Shorthand ``.. secops-top-actions::`` directive."""
+
+    default_view = "top-actions"
+
+
+class SecopsAppHealthDirective(SecopsViewDirective):
+    """Shorthand ``.. secops-app-health::`` directive."""
+
+    default_view = "app-health"
+
+
+class SecopsFilterBarDirective(Directive):
+    """Offline cascading SAFe pill filter bar syncing scoped secops views on a page."""
+
+    required_arguments = 0
+    optional_arguments = 1
+    final_argument_whitespace = True
+    has_content = False
+
+    option_spec = {
+        "facets": directives.unchanged,
+        "scope": directives.unchanged,
+        "class": directives.class_option,
+    }
+
+    def run(self) -> List[nodes.Node]:
+        title = self.arguments[0].strip() if self.arguments else ""
+        facets = (self.options.get("facets") or "vs,art,team,target,priority,state,pi").strip()
+        scope = (self.options.get("scope") or "default").strip() or "default"
+        fnode = secops_filter_bar_node()
+        fnode["title"] = title
+        fnode["facets"] = facets
+        fnode["scope"] = scope
+        fnode["classes"] = list(self.options.get("class") or [])
+        return [fnode]
+
+
 def _parse_metric_kwargs(raw: str) -> Dict[str, Optional[str]]:
     out: Dict[str, Optional[str]] = {}
     if not raw or not raw.strip():
@@ -518,6 +680,8 @@ def _try_get_or_load_dataset(env: Any) -> Optional[SecopsDataset]:
     if config is not None and (
         getattr(config, "doxtr_secops_source", None)
         or getattr(config, "doxtr_secops_targets", None)
+        or getattr(config, "doxtr_secops_config", None)
+        or find_secops_config(Path(str(getattr(env, "srcdir", "."))).resolve()) is not None
     ):
         try:
             return _resolve_and_load_dataset(env)

@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from docutils import nodes
 
-from ..engine import group_exposures
+from ..engine import compute_top_actions_per_team, group_exposures
 from ..links import SecopsLinkResolver
 from ..model import ResolvedExposure, SEVERITY_RANK
 from ..theme_adapter import (
@@ -66,8 +66,13 @@ _COLUMN_ALIASES: Dict[str, str] = {
     "crit": "Criticality",
     "tier": "Criticality",
     "team": "Team",
-    "department": "Department",
-    "dept": "Department",
+    "value_stream": "Value Stream",
+    "value-stream": "Value Stream",
+    "vs": "Value Stream",
+    "valuestream": "Value Stream",
+    "art": "ART",
+    "release_train": "ART",
+    "signals": "Signals",
     "env": "Env",
     "environment": "Env",
     "data_class": "Data Class",
@@ -187,6 +192,22 @@ def _render_item_cell(exp: ResolvedExposure, link_resolver: SecopsLinkResolver) 
 
     if item.title and item.title != item.item_id:
         out.append(nodes.Text(f" — {item.title}"))
+    if exp.is_active_incident:
+        out.append(
+            nodes.inline(
+                "",
+                " [ACTIVE INCIDENT]",
+                classes=["doxtr-secops-badge", "doxtr-secops-badge-incident"],
+            )
+        )
+    if exp.state_bucket == "open" and exp.is_overdue:
+        out.append(
+            nodes.inline(
+                "",
+                " [SLA BREACH]",
+                classes=["doxtr-secops-badge", "doxtr-secops-badge-sla"],
+            )
+        )
     if item.kev:
         badge = nodes.inline("", " [KEV]", classes=["doxtr-secops-badge", "doxtr-secops-badge-kev"])
         out.append(badge)
@@ -277,8 +298,27 @@ def _render_cell_for_column(
         return _make_text_entry(crit_txt, extra_classes=cls)
     if col == "Team":
         return _make_text_entry(exp.target.team or "-")
-    if col == "Department":
-        return _make_text_entry(exp.target.department or "-")
+    if col == "Value Stream":
+        return _make_text_entry(exp.target.value_stream or "-")
+    if col == "ART":
+        return _make_text_entry(exp.target.art or "-")
+    if col == "Signals":
+        sig_nodes: List[nodes.Node] = []
+        if exp.is_active_incident:
+            sig_nodes.append(nodes.inline("", " [ACTIVE INCIDENT]", classes=["doxtr-secops-badge", "doxtr-secops-badge-incident"]))
+        if exp.state_bucket == "open" and exp.is_overdue:
+            sig_nodes.append(nodes.inline("", " [SLA BREACH]", classes=["doxtr-secops-badge", "doxtr-secops-badge-sla"]))
+        if exp.item.kev:
+            sig_nodes.append(nodes.inline("", " [KEV]", classes=["doxtr-secops-badge", "doxtr-secops-badge-kev"]))
+        if exp.is_internet_facing:
+            sig_nodes.append(nodes.Text(" internet"))
+        if exp.is_network_bridge:
+            sig_nodes.append(nodes.inline("", " [BRIDGE]", classes=["doxtr-secops-badge", "doxtr-secops-badge-bridge"]))
+        if exp.is_implied:
+            sig_nodes.append(nodes.Text(" implied"))
+        if not sig_nodes:
+            return _make_text_entry("-")
+        return _make_entry(sig_nodes)
     if col == "Env":
         return _make_text_entry(exp.environment_label or exp.target.environment or "-")
     if col == "Data Class":
@@ -372,6 +412,20 @@ def _render_cell_for_column(
     return _make_text_entry("-")
 
 
+def _exposure_row_facets(exp: ResolvedExposure) -> Dict[str, str]:
+    return {
+        "vs": exp.target.value_stream,
+        "art": exp.target.art,
+        "team": exp.target.team,
+        "target": exp.target.target_name or exp.target.target_id,
+        "priority": exp.priority_label or exp.priority,
+        "state": exp.state_bucket,
+        "pi": exp.planned_pi,
+        "sprint": exp.planned_sprint,
+        "type": exp.item.item_type,
+    }
+
+
 def _assemble_docutils_table(
     headers: Sequence[str],
     body_rows: Sequence[Sequence[nodes.entry]],
@@ -380,12 +434,18 @@ def _assemble_docutils_table(
     extra_classes: Sequence[str],
     interactive: bool,
     table_id: str,
+    row_facets: Optional[Sequence[Dict[str, str]]] = None,
+    scope: str = "default",
+    facets: str = "",
 ) -> nodes.table:
     table = nodes.table(classes=["doxtr-secops-table", *extra_classes])
     table["doxtr_secops_meta"] = {
         "interactive": interactive,
         "table_id": table_id,
         "body_count": len(body_rows),
+        "row_facets": list(row_facets) if row_facets is not None else [],
+        "scope": scope or "default",
+        "facets": facets or "",
     }
     if caption:
         table += nodes.title("", caption)
@@ -427,6 +487,8 @@ def build_table_nodes(
     interactive: bool = True,
     table_id: str = "secops-table",
     taxonomy: Any = None,
+    scope: str = "default",
+    facets: str = "",
 ) -> List[nodes.Node]:
     """Build bare docutils ``nodes.table`` (and optional rubric headings) for exposures."""
     resolver = link_resolver or SecopsLinkResolver()
@@ -458,6 +520,7 @@ def build_table_nodes(
             [_render_cell_for_column(col, exp, resolver) for col in cols]
             for exp in group_items
         ]
+        row_facets = [_exposure_row_facets(exp) for exp in group_items]
         tbl_caption = caption if (idx == 0 and caption) else None
         out.append(
             _assemble_docutils_table(
@@ -467,8 +530,83 @@ def build_table_nodes(
                 extra_classes=extra_classes,
                 interactive=interactive,
                 table_id=f"{table_id}-{idx}",
+                row_facets=row_facets,
+                scope=scope,
+                facets=facets,
             )
         )
+    return out
+
+
+def build_top_actions_nodes(
+    exposures: Sequence[ResolvedExposure],
+    *,
+    top_n: int = 3,
+    group_by: str = "team",
+    link_resolver: Optional[SecopsLinkResolver] = None,
+    title: Optional[str] = None,
+    caption: Optional[str] = None,
+    extra_classes: Sequence[str] = (),
+    interactive: bool = True,
+    table_id: str = "secops-top-actions",
+    taxonomy: Any = None,
+    scope: str = "default",
+    facets: str = "",
+) -> List[nodes.Node]:
+    """Build the 'What Each Team Must Do First' top-N open action matrix table."""
+    resolver = link_resolver or SecopsLinkResolver()
+    out: List[nodes.Node] = []
+    if title and not caption:
+        out.append(nodes.rubric("", title, classes=["doxtr-secops-title"]))
+
+    grouped_top = compute_top_actions_per_team(
+        exposures,
+        top_n=top_n,
+        group_by=group_by if group_by != "none" else "team",
+        taxonomy=taxonomy,
+    )
+    if not grouped_top:
+        empty_note = nodes.paragraph(classes=["doxtr-secops-empty"])
+        empty_note += nodes.Text("No open security actions matched the selected filters.")
+        out.append(empty_note)
+        return out
+
+    has_vs = any(e.target.value_stream for _g, grp in grouped_top for e in grp)
+    has_art = any(e.target.art for _g, grp in grouped_top for e in grp)
+
+    headers: List[str] = []
+    if has_vs:
+        headers.append("Value Stream")
+    if has_art:
+        headers.append("ART")
+    headers.extend(["Team", "#", "Priority", "Score", "Item", "Target", "Signals", "Status", "Planned / Due"])
+
+    body_rows: List[List[nodes.entry]] = []
+    row_facets: List[Dict[str, str]] = []
+    for _group_name, items in grouped_top:
+        for rank_idx, exp in enumerate(items, start=1):
+            row_entries: List[nodes.entry] = []
+            for h in headers:
+                if h == "#":
+                    row_entries.append(_make_text_entry(f"#{rank_idx}", extra_classes=["doxtr-secops-col-rank"]))
+                else:
+                    row_entries.append(_render_cell_for_column(h, exp, resolver))
+            body_rows.append(row_entries)
+            row_facets.append(_exposure_row_facets(exp))
+
+    out.append(
+        _assemble_docutils_table(
+            headers,
+            body_rows,
+            caption=caption,
+            extra_classes=["doxtr-secops-top-actions", *extra_classes],
+            interactive=interactive,
+            table_id=table_id,
+            row_facets=row_facets,
+            scope=scope,
+            facets=facets,
+        )
+    )
     return out
 
 

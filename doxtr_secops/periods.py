@@ -20,12 +20,16 @@ from doxtr_data_core.periods import (
 )
 
 
-def _merge_secops_period_config(config: Any) -> Dict[str, Any]:
+def _merge_secops_period_config(
+    config: Any,
+    extra_calendars: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Merge ``doxtr_*``, ``doxtr_roadmap_*``, and ``doxtr_secops_*`` calendar settings."""
     base = get_merged_period_config(config, prefix="doxtr_roadmap_")
     secops = get_merged_period_config(config, prefix="doxtr_secops_")
 
-    merged_cals = dict(base["period_calendars"])
+    merged_cals = dict(extra_calendars or {})
+    merged_cals.update(base["period_calendars"])
     merged_cals.update(secops["period_calendars"])
 
     merged_opts = dict(base["period_calendars_options"])
@@ -100,11 +104,12 @@ def build_secops_period_context(
     srcdir: Optional[str] = None,
     docdir: Optional[str] = None,
     today: Optional[datetime.date] = None,
+    extra_calendars: Optional[Dict[str, Any]] = None,
     note_dependency: Optional[Callable[[str], None]] = None,
     warn: Optional[Callable[[str], None]] = None,
 ) -> Tuple[ResolutionContext, Dict[str, Window], List[Tuple[str, datetime.date, datetime.date, str]]]:
     """Return ``(ResolutionContext, name_index, calendar_entries)`` for PI/sprint lookups."""
-    merged_cfg = _merge_secops_period_config(config)
+    merged_cfg = _merge_secops_period_config(config, extra_calendars=extra_calendars)
     ctx = make_resolution_context(
         today=today or datetime.date.today(),
         config=merged_cfg,

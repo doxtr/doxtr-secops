@@ -7,6 +7,8 @@ from typing import Any
 from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
+from ..nodes import secops_filter_bar_node
+from ..renderers.health import render_app_health_html
 from ..renderers.summary import render_summary_html
 from ..renderers.timeline import render_timeline_svg
 from ..theme_adapter import is_theme_core_active, resolve_palette_context
@@ -55,6 +57,22 @@ def visit_secops_timeline_svg_epub(visitor: Any, node: nodes.Node) -> None:
     raise nodes.SkipNode
 
 
+def visit_secops_app_health_epub(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_app_health_node`` as static, XML-valid XHTML5 for EPUB."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    markup = render_app_health_html(
+        node["health_items"],
+        palette_ctx,
+        title=node.get("title", ""),
+        epub=True,
+        use_css_vars=_should_use_css_vars(config),
+        scope=node.get("scope", "default"),
+    )
+    visitor.body.append(markup)
+    raise nodes.SkipNode
+
+
 class SecopsEpubPostTransform(SphinxPostTransform):
     """Ensure ``doxtr-secops-table`` renders cleanly in static EPUB builds without JS."""
 
@@ -62,6 +80,9 @@ class SecopsEpubPostTransform(SphinxPostTransform):
     builders = ("epub", "epub3")
 
     def run(self, **kwargs: Any) -> None:
+        for fbar_node in list(self.document.findall(secops_filter_bar_node)):
+            if fbar_node.parent is not None:
+                fbar_node.parent.remove(fbar_node)
         for table_node in list(self.document.findall(nodes.table)):
             if "doxtr-secops-table" not in table_node.get("classes", []):
                 continue

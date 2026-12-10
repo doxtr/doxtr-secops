@@ -96,8 +96,177 @@ table.doxtr-secops-table {
   color: var(--dd-primary, #183060);
 }
 
+.doxtr-secops-hidden,
 tr.doxtr-secops-hidden {
   display: none;
+}
+
+.doxtr-secops-badge-incident {
+  color: var(--dd-on-danger, #ffffff);
+  background-color: var(--dd-danger, #dc2626);
+  margin-left: 0.25rem;
+}
+
+.doxtr-secops-badge-sla {
+  color: var(--dd-on-warning, #ffffff);
+  background-color: var(--dd-warning, #d97706);
+  margin-left: 0.25rem;
+}
+
+/* Cascading offline SAFe pill filter bar */
+.doxtr-secops-filter-bar {
+  margin-block: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  background-color: var(--dd-surface, #f8fafc);
+  border: 1px solid var(--dd-border, #cbd5e1);
+  border-radius: 0.45rem;
+}
+
+.doxtr-secops-filter-bar-local {
+  margin-top: 0;
+  margin-bottom: 0.65rem;
+}
+
+.doxtr-secops-filter-bar-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--dd-text-muted, #475569);
+  margin-bottom: 0.45rem;
+}
+
+.doxtr-secops-filter-bar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.doxtr-secops-facet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.doxtr-secops-facet-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--dd-text-muted, #475569);
+  min-width: 6.4rem;
+}
+
+.doxtr-secops-facet-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.doxtr-secops-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--dd-text, #0f172a);
+  background-color: var(--dd-bg, #ffffff);
+  border: 1px solid var(--dd-border, #cbd5e1);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.doxtr-secops-pill:hover {
+  border-color: var(--dd-primary, #183060);
+}
+
+.doxtr-secops-pill.is-active {
+  color: var(--dd-on-primary, #ffffff);
+  background-color: var(--dd-primary, #183060);
+  border-color: var(--dd-primary, #183060);
+}
+
+.doxtr-secops-pill-count {
+  font-size: 0.72rem;
+  opacity: 0.82;
+}
+
+.doxtr-secops-pill-reset {
+  color: var(--dd-danger, #dc2626);
+  border-color: var(--dd-danger, #dc2626);
+}
+
+/* Application Health Summary Strip */
+.doxtr-secops-health-strip {
+  margin-block: 1rem;
+}
+
+.doxtr-secops-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+}
+
+.doxtr-secops-health-card {
+  padding: 0.75rem 0.9rem;
+  background-color: var(--dd-surface, #f8fafc);
+  border: 1px solid var(--dd-border, #cbd5e1);
+  border-left: 4px solid var(--dd-primary, #183060);
+  border-radius: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.doxtr-secops-health-danger {
+  border-left-color: var(--dd-danger, #dc2626);
+}
+
+.doxtr-secops-health-warning {
+  border-left-color: var(--dd-warning, #d97706);
+}
+
+.doxtr-secops-health-info {
+  border-left-color: var(--dd-info, #0284c7);
+}
+
+.doxtr-secops-health-success {
+  border-left-color: var(--dd-success, #15803d);
+}
+
+.doxtr-secops-health-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.doxtr-secops-health-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--dd-text, #0f172a);
+}
+
+.doxtr-secops-health-score {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.12rem 0.42rem;
+  border-radius: 0.3rem;
+}
+
+.doxtr-secops-health-posture {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.16rem 0.45rem;
+  border-radius: 0.25rem;
+  align-self: flex-start;
+}
+
+.doxtr-secops-health-stats,
+.doxtr-secops-health-meta {
+  font-size: 0.78rem;
+  color: var(--dd-text-muted, #475569);
 }
 
 .doxtr-secops-badge {

@@ -28,6 +28,7 @@ from .model import (
     ResolvedExposure,
     SecopsDataset,
     SummaryMetrics,
+    TargetHealth,
     TargetRecord,
     ValidationIssue,
 )
@@ -634,6 +635,8 @@ def _evaluate_exposure(
         is_network_bridge=target.is_network_bridge,
         compensating_control=eff_ctrl,
         reachability=eff_reach,
+        is_open=(state_bucket == "open"),
+        is_overdue=bool(overdue_reasons),
         taxonomy=taxonomy,
         weights=priority_weights,
     )
@@ -682,6 +685,7 @@ def _evaluate_exposure(
         priority=prio.priority,
         priority_label=prio.priority_label,
         priority_score=prio.score,
+        base_priority_score=prio.base_score,
         priority_rank=prio.priority_rank,
         priority_reasons=prio.reasons,
         criticality_label=crit_label,
@@ -1046,7 +1050,8 @@ def _exposure_query_namespace(
         "target_id": exp.target.target_id,
         "target_name": exp.target.target_name,
         "team": exp.target.team,
-        "department": exp.target.department,
+        "value_stream": exp.target.value_stream,
+        "art": exp.target.art,
         "environment": exp.target.environment,
         "environment_label": exp.environment_label,
         "env": exp.target.environment,
@@ -1079,6 +1084,7 @@ def _exposure_query_namespace(
         "is_implied": exp.is_implied,
         "is_overdue": exp.is_overdue,
         "is_unplanned": exp.is_unplanned,
+        "is_active_incident": exp.is_active_incident,
         "kev": exp.item.kev,
         "cvss_score": exp.item.cvss_score,
         "epss": exp.item.epss,
@@ -1124,7 +1130,8 @@ def filter_exposures(
     f_type = _get_filter(flt, "type")
     f_state = _get_filter(flt, "state")
     f_team = _get_filter(flt, "team")
-    f_dept = _get_filter(flt, "department")
+    f_vs = _get_filter(flt, "value_stream", "value-stream", "vs")
+    f_art = _get_filter(flt, "art")
     f_env = _get_filter(flt, "env", "environment")
     f_exposure = _get_filter(flt, "exposure")
     f_criticality = _get_filter(flt, "criticality")
@@ -1152,7 +1159,9 @@ def filter_exposures(
                 continue
         if f_team and not _matches_token_filter([exp.target.team], f_team):
             continue
-        if f_dept and not _matches_token_filter([exp.target.department], f_dept):
+        if f_vs and not _matches_token_filter([exp.target.value_stream], f_vs):
+            continue
+        if f_art and not _matches_token_filter([exp.target.art], f_art):
             continue
         if f_env and not _matches_taxonomy_filter(
             exp.target.environment, f_env, tax.environment
@@ -1247,6 +1256,8 @@ def sort_exposures(
             key=lambda e: (
                 0 if e.state_bucket == "open" else 1,
                 -e.priority_score,
+                0 if e.is_active_incident else 1,
+                0 if e.is_overdue else 1,
                 0 if e.is_internet_facing else 1,
                 0 if e.item.kev else 1,
                 -SEVERITY_RANK.get(e.item.severity, 0),
@@ -1331,6 +1342,10 @@ def sort_exposures(
                 return exp.item.due_date or datetime.date.max
             if fn == "team":
                 return exp.target.team.lower()
+            if fn in ("value_stream", "value-stream", "vs"):
+                return exp.target.value_stream.lower()
+            if fn == "art":
+                return exp.target.art.lower()
             if fn in ("target", "target_name"):
                 return exp.target.target_name.lower()
             if fn == "item_id":
@@ -1352,8 +1367,10 @@ def group_label_for(exp: ResolvedExposure, group_by: str) -> str:
     gb = (group_by or "none").strip().lower()
     if gb == "team":
         return exp.target.team or "Unassigned"
-    if gb == "department":
-        return exp.target.department or "Unassigned"
+    if gb in ("value_stream", "value-stream", "vs"):
+        return exp.target.value_stream or "Unassigned"
+    if gb == "art":
+        return exp.target.art or "Unassigned"
     if gb == "target":
         return f"{exp.target.target_name} ({exp.target.target_id})"
     if gb == "item":
@@ -1490,6 +1507,8 @@ def _compute_group_metrics(name: str, exposures: Sequence[ResolvedExposure]) -> 
                 gm.immediate_open_count += 1
             elif exp.priority == "urgent":
                 gm.urgent_open_count += 1
+            if exp.is_active_incident:
+                gm.active_incident_open_count += 1
             if exp.open_age_days is not None:
                 open_ages.append(exp.open_age_days)
         else:
@@ -1551,3 +1570,133 @@ def compute_summary_metrics(
         grouped = group_exposures(exposures, group_by=gb, taxonomy=taxonomy)
         groups = [_compute_group_metrics(label, items) for label, items in grouped]
     return SummaryMetrics(overall=overall, group_by=gb, groups=groups)
+
+
+def compute_top_actions_per_team(
+    exposures: Sequence[ResolvedExposure],
+    *,
+    top_n: int = 3,
+    group_by: str = "team",
+    taxonomy: Optional[TaxonomyConfig] = None,
+) -> List[Tuple[str, List[ResolvedExposure]]]:
+    """Return top-N highest-priority open exposures per group, ordered worst-first."""
+    limit = max(1, int(top_n))
+    open_exps = [e for e in exposures if e.state_bucket == "open"]
+    if not open_exps:
+        return []
+
+    ordered = sort_exposures(open_exps, taxonomy=taxonomy)
+    gb = (group_by or "team").strip().lower()
+    buckets: Dict[str, List[ResolvedExposure]] = {}
+    for exp in ordered:
+        label = group_label_for(exp, gb)
+        buckets.setdefault(label, []).append(exp)
+
+    ranked_groups = sorted(
+        buckets.items(),
+        key=lambda kv: (
+            -sum(1 for e in kv[1] if e.is_active_incident),
+            -max(e.priority_score for e in kv[1]),
+            -sum(1 for e in kv[1] if e.is_overdue),
+            -len(kv[1]),
+            kv[0].lower(),
+        ),
+    )
+    return [(label, items[:limit]) for label, items in ranked_groups]
+
+
+def compute_target_health(
+    exposures: Sequence[ResolvedExposure],
+    targets: Optional[Iterable[TargetRecord]] = None,
+    *,
+    taxonomy: Optional[TaxonomyConfig] = None,
+) -> List[TargetHealth]:
+    """Compute side-by-side application/target health cards ordered worst-first."""
+    tax = taxonomy or TaxonomyConfig.default()
+    target_map: Dict[str, TargetRecord] = {}
+    by_target: Dict[str, List[ResolvedExposure]] = {}
+
+    if targets is not None:
+        for tg in targets:
+            target_map[tg.target_id] = tg
+            by_target.setdefault(tg.target_id, [])
+
+    for exp in exposures:
+        tid = exp.target.target_id
+        target_map[tid] = exp.target
+        by_target.setdefault(tid, []).append(exp)
+
+    health_list: List[TargetHealth] = []
+    for tid, tg in target_map.items():
+        exps = by_target.get(tid, [])
+        open_exps = [e for e in exps if e.state_bucket == "open"]
+        closed_cnt = len(exps) - len(open_exps)
+
+        p0_cnt = sum(1 for e in open_exps if e.priority == "immediate")
+        p1_cnt = sum(1 for e in open_exps if e.priority == "urgent")
+        inc_cnt = sum(1 for e in open_exps if e.is_active_incident)
+        ovd_cnt = sum(1 for e in open_exps if e.is_overdue)
+        kev_cnt = sum(1 for e in open_exps if e.item.kev)
+
+        if open_exps:
+            worst = max(open_exps, key=lambda e: (e.priority_score, e.priority_rank))
+            max_score = worst.priority_score
+            max_prio = worst.priority
+            max_prio_lbl = worst.priority_label
+        else:
+            max_score = 0
+            max_prio = "defer"
+            max_prio_lbl = tax.priority.label_for("defer")
+
+        if not open_exps:
+            posture = "Clean"
+        else:
+            parts: List[str] = []
+            if inc_cnt:
+                parts.append(f"{inc_cnt} Active Incident" + ("s" if inc_cnt > 1 else ""))
+            if ovd_cnt:
+                parts.append(f"{ovd_cnt} SLA Breach" + ("es" if ovd_cnt > 1 else ""))
+            if p0_cnt:
+                parts.append(f"{p0_cnt} P0")
+            if p1_cnt:
+                parts.append(f"{p1_cnt} P1")
+            posture = " · ".join(parts) if parts else "Hardening only"
+
+        crit_label = tax.criticality.label_for(tg.criticality) if tg.criticality else ""
+        health_list.append(
+            TargetHealth(
+                target_id=tid,
+                target_name=tg.target_name,
+                value_stream=tg.value_stream,
+                art=tg.art,
+                team=tg.team,
+                environment=tax.environment.label_for(tg.environment) if tg.environment else "",
+                exposure=tg.exposure,
+                is_internet_facing=tg.is_internet_facing,
+                is_network_bridge=tg.is_network_bridge,
+                criticality_label=crit_label,
+                max_score=max_score,
+                max_priority=max_prio,
+                max_priority_label=max_prio_lbl,
+                open_count=len(open_exps),
+                closed_count=closed_cnt,
+                p0_count=p0_cnt,
+                p1_count=p1_cnt,
+                active_incident_count=inc_cnt,
+                overdue_count=ovd_cnt,
+                kev_open_count=kev_cnt,
+                posture_summary=posture,
+            )
+        )
+
+    health_list.sort(
+        key=lambda h: (
+            -h.active_incident_count,
+            -h.max_score,
+            -h.overdue_count,
+            -h.open_count,
+            h.target_name.lower(),
+            h.target_id,
+        )
+    )
+    return health_list

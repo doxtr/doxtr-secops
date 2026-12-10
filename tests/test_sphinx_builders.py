@@ -29,9 +29,9 @@ def _create_sphinx_project(
         encoding="utf-8",
     )
     (data / "targets.csv").write_text(
-        "target_id,target_name,team,department,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
-        "corp-gw,Customer Gateway,Edge Routing,Platform,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS\n"
-        "lab-gw,Homelab Proxy,Homelab,,homelab,intranet,nginx:1.24.0,medium (CR2),internal,corp_sso,\n",
+        "target_id,target_name,team,value_stream,art,environment,exposure,components,criticality,data_classification,auth_boundary,compliance\n"
+        "corp-gw,Customer Gateway,Edge Routing,Digital Commerce,Platform ART,prod,internet;intranet,nginx:1.25.3;openssl:3.2.1,critical (CR0),restricted,unauthenticated,PCI-DSS\n"
+        "lab-gw,Homelab Proxy,Homelab,,,homelab,intranet,nginx:1.24.0,medium (CR2),internal,corp_sso,\n",
         encoding="utf-8",
     )
     (data / "items.csv").write_text(
@@ -69,6 +69,14 @@ Secops Integration
 
 Total exposures: :secops:`metric:total`, Open: :secops:`metric:open_count`, Item: :secops:`CVE-2026-0100`.
 
+.. secops-filter-bar:: Scope Filter
+   :facets: vs,art,team,target,priority,state,pi
+
+.. secops-app-health:: Application Health
+
+.. secops-top-actions:: What Each Team Must Do First
+   :top-n: 2
+
 .. secops-summary:: Security Posture
    :group-by: team
 
@@ -105,6 +113,10 @@ def test_html_builder(tmp_path: Path):
         assert "doxtr-secops-summary" in html
         assert "doxtr-secops-timeline-svg" in html
         assert "doxtr-secops-matrix" in html
+        assert "doxtr-secops-filter-bar" in html
+        assert "doxtr-secops-health-strip" in html
+        assert "doxtr-secops-top-actions" in html
+        assert "doxtr-secops-row-meta" in html
         assert "var(--dd-text" in html
         assert "nvd.nist.gov/vuln/detail/CVE-2026-0100" in html
         assert "secops.js" in html
@@ -232,6 +244,8 @@ def test_epub_builder_strict_xml_no_js(tmp_path: Path):
         assert "doxtr-secops-table" in xhtml
         assert "doxtr-secops-summary" in xhtml
         assert "doxtr-secops-timeline-svg" in xhtml
+        assert "doxtr-secops-health-strip" in xhtml
+        assert "doxtr-secops-filter-bar" not in xhtml
         assert "secops.js" not in xhtml
         assert "doxtr-secops-filter-input" not in xhtml
         assert (out / "epub" / "_static" / "secops.css").is_file()
@@ -258,6 +272,7 @@ def test_confluence_builder(tmp_path: Path):
         assert "<table" in conf_text
         assert "Customer Gateway" in conf_text
         assert "CVE-2026-0100" in conf_text
+        assert "doxtr-secops-filter-bar" not in conf_text
     finally:
         app.cleanup()
 
@@ -604,3 +619,45 @@ def test_confluence_svg_charts_and_timeline_opt_out(tmp_path: Path):
         assert not (out_off / "confluence" / "_secops_svg").exists()
     finally:
         app_off.cleanup()
+
+
+def test_sphinx_secops_toml_config_and_local_facets(tmp_path: Path):
+    from click.testing import CliRunner
+    from doxtr_secops.cli.main import cli
+
+    proj = tmp_path / "hub"
+    assert CliRunner().invoke(cli, ["init", str(proj)]).exit_code == 0
+
+    (proj / "docs" / "index.rst").write_text(
+        """
+Hub SecOps
+==========
+
+.. secops-filter-bar:: Global Scope
+   :scope: hub
+
+.. secops-app-health:: Apps
+   :scope: hub
+
+.. secops-top-actions:: Top Actions
+   :top-n: 2
+   :scope: hub
+
+.. secops-table:: Local Facets Queue
+   :facets: team,priority,state
+   :scope: local-tbl
+""",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out_hub"
+    app = SphinxTestApp(buildername="html", srcdir=proj / "docs", builddir=out)
+    try:
+        app.build()
+        assert app.statuscode == 0
+        html_txt = (out / "html" / "index.html").read_text(encoding="utf-8")
+        assert "doxtr-secops-filter-bar-local" in html_txt
+        assert "Checkout API" in html_txt
+        assert "1 Active Incident" in html_txt
+        assert "What Each Team Must Do First" in html_txt or "Top Actions" in html_txt
+    finally:
+        app.cleanup()

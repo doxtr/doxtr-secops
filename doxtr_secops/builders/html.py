@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import html
+import json
 from typing import Any, Dict
 
 from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
+from ..renderers.health import render_app_health_html
 from ..renderers.summary import render_summary_html
 from ..renderers.timeline import render_timeline_svg
 from ..theme_adapter import resolve_palette_context
@@ -45,6 +48,41 @@ def visit_secops_timeline_svg_html(visitor: Any, node: nodes.Node) -> None:
     raise nodes.SkipNode
 
 
+def visit_secops_app_health_html(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_app_health_node`` as offline responsive health cards."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    markup = render_app_health_html(
+        node["health_items"],
+        palette_ctx,
+        title=node.get("title", ""),
+        epub=False,
+        scope=node.get("scope", "default"),
+    )
+    visitor.body.append(markup)
+    raise nodes.SkipNode
+
+
+def visit_secops_filter_bar_html(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_filter_bar_node`` container hydrated by offline ``secops.js``."""
+    scope = html.escape(str(node.get("scope") or "default"), quote=True)
+    facets = html.escape(str(node.get("facets") or "vs,art,team,target,priority,state,pi"), quote=True)
+    title = str(node.get("title") or "").strip()
+    extra_cls = " ".join(html.escape(c, quote=True) for c in (node.get("classes") or []))
+    cls_attr = f"doxtr-secops-filter-bar {extra_cls}".strip()
+    title_html = f'<div class="doxtr-secops-filter-bar-title">{html.escape(title)}</div>' if title else ""
+    visitor.body.append(
+        f'<div class="{cls_attr}" data-secops-scope="{scope}" data-secops-facets="{facets}">'
+        f"{title_html}</div>"
+    )
+    raise nodes.SkipNode
+
+
+def visit_secops_filter_bar_noop(visitor: Any, node: nodes.Node) -> None:
+    """Skip HTML-only ``secops_filter_bar_node`` in non-JS builders."""
+    raise nodes.SkipNode
+
+
 def depart_secops_noop(visitor: Any, node: nodes.Node) -> None:
     """No-op depart handler paired with ``nodes.SkipNode`` visitors."""
     return None
@@ -68,6 +106,9 @@ class SecopsHtmlPostTransform(SphinxPostTransform):
             interactive = meta.get("interactive", True)
             table_id = str(meta.get("table_id", "secops-table"))
             body_count = int(meta.get("body_count", 0))
+            scope = str(meta.get("scope") or "default")
+            facets = str(meta.get("facets") or "")
+            row_facets = meta.get("row_facets") or []
 
             if not interactive:
                 scroll = nodes.container(classes=["doxtr-secops-scroll", "doxtr-scroll-region"])
@@ -82,8 +123,18 @@ class SecopsHtmlPostTransform(SphinxPostTransform):
                 classes=["doxtr-secops-container", "doxtr-secops-sortable", "doxtr-secops-filterable"],
                 ids=[f"secops-{table_id}"],
             )
+            local_bar_html = ""
+            if facets:
+                local_bar_html = (
+                    f'<div class="doxtr-secops-filter-bar doxtr-secops-filter-bar-local" '
+                    f'data-secops-scope="{html.escape(scope, quote=True)}" '
+                    f'data-secops-local="1" '
+                    f'data-secops-facets="{html.escape(facets, quote=True)}"></div>'
+                )
+            safe_meta_json = json.dumps(row_facets, separators=(",", ":")).replace("</", "<\\/")
             toolbar = (
-                '<div class="doxtr-secops-toolbar">'
+                f"{local_bar_html}"
+                f'<div class="doxtr-secops-toolbar" data-secops-scope="{html.escape(scope, quote=True)}">'
                 '<div class="doxtr-secops-filter-wrap">'
                 '<label class="doxtr-secops-filter-label">'
                 '<span class="doxtr-secops-sr-only">Filter findings</span>'
@@ -94,6 +145,7 @@ class SecopsHtmlPostTransform(SphinxPostTransform):
                 f'<span class="doxtr-secops-count" aria-live="polite">{body_count} rows</span>'
                 "</div>"
                 "</div>"
+                f'<script type="application/json" class="doxtr-secops-row-meta">{safe_meta_json}</script>'
             )
             container += nodes.raw("", toolbar, format="html")
 

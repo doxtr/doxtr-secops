@@ -6,15 +6,25 @@ import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from doxtr_secops.engine import build_dataset, compute_summary_metrics
+from doxtr_secops.engine import (
+    build_dataset,
+    compute_summary_metrics,
+    compute_target_health,
+    compute_top_actions_per_team,
+)
 from doxtr_secops.links import SecopsLinkResolver
 from doxtr_secops.loader import load_secops_tables
+from doxtr_secops.renderers.health import (
+    build_app_health_docutils_nodes,
+    render_app_health_html,
+    render_app_health_latex,
+)
 from doxtr_secops.renderers.summary import (
     build_summary_docutils_nodes,
     render_summary_html,
     render_summary_latex,
 )
-from doxtr_secops.renderers.table import build_matrix_nodes, build_table_nodes
+from doxtr_secops.renderers.table import build_matrix_nodes, build_table_nodes, build_top_actions_nodes
 from doxtr_secops.renderers.timeline import (
     build_timeline_docutils_nodes,
     render_timeline_latex,
@@ -27,19 +37,21 @@ def _sample_dataset(tmp_path: Path):
     d = tmp_path / "secops"
     d.mkdir()
     (d / "targets.csv").write_text(
-        "target_id,target_name,team,environment,exposure,components,criticality\n"
-        "t-gw,Customer Gateway,Edge & Routing,prod,internet;intranet,nginx:1.25.3,CR0\n"
-        "t-lab,Homelab Reverse Proxy,Homelab,homelab,intranet,nginx:1.24.0,CR2\n",
+        "target_id,target_name,team,value_stream,art,environment,exposure,components,criticality\n"
+        "t-gw,Customer Gateway,Edge & Routing,Digital Commerce,Platform ART,prod,internet;intranet,nginx:1.25.3,CR0\n"
+        "t-lab,Homelab Reverse Proxy,Homelab,,,homelab,intranet,nginx:1.24.0,CR2\n",
         encoding="utf-8",
     )
     (d / "items.csv").write_text(
         "item_id,item_type,title,severity,affected_components,affected_versions,raised_at,due_date,kev\n"
-        "CVE-2026-1234,cve,nginx 100% RCE_bug,critical,nginx,<1.25.4,2026-10-01,2026-10-15,true\n",
+        "CVE-2026-1234,cve,nginx 100% RCE_bug,critical,nginx,<1.25.4,2026-10-01,2026-10-15,true\n"
+        "INC-001,incident,Active webhook failure,high,,,,2026-10-18,,false\n",
         encoding="utf-8",
     )
     (d / "remediations.csv").write_text(
         "item_id,target_id,component,status,started_at,resolved_at,planned_pi,ticket\n"
-        "CVE-2026-1234,t-gw,nginx,patched,2026-10-02,2026-10-06,,SEC-42\n",
+        "CVE-2026-1234,t-gw,nginx,patched,2026-10-02,2026-10-06,,SEC-42\n"
+        "INC-001,t-gw,,in_progress,2026-10-18,,,SEC-99\n",
         encoding="utf-8",
     )
     loaded = load_secops_tables(d)
@@ -53,7 +65,7 @@ def test_table_and_matrix_nodes(tmp_path: Path):
     tbl_nodes = build_table_nodes(
         ds.exposures,
         group_by="team",
-        columns="Item,Priority,Score,Priority Drivers,Severity,Target,Exposure,Internet,Criticality,Data Class,Auth,Compliance,Exploit,Control,Reachability,Status,TTF (d),Ticket,CVEs",
+        columns="Value Stream,ART,Item,Priority,Score,Priority Drivers,Signals,Severity,Target,Exposure,Internet,Criticality,Data Class,Auth,Compliance,Exploit,Control,Reachability,Status,TTF (d),Ticket,CVEs",
         link_resolver=resolver,
         title="Findings",
     )
@@ -61,7 +73,31 @@ def test_table_and_matrix_nodes(tmp_path: Path):
     assert any(n.tagname == "rubric" for n in tbl_nodes)
     rendered_txt = "\n".join(n.astext() for n in tbl_nodes)
     assert "[BRIDGE]" in rendered_txt
+    assert "[ACTIVE INCIDENT]" in rendered_txt
     assert "critical (CR0)" in rendered_txt
+    assert "Platform ART" in rendered_txt
+
+    top_nodes = build_top_actions_nodes(ds.exposures, top_n=2, link_resolver=resolver, title="Top Actions")
+    assert any(n.tagname == "table" for n in top_nodes)
+    top_txt = "\n".join(n.astext() for n in top_nodes)
+    assert "#1" in top_txt
+    assert "INC-001" in top_txt
+
+    top_groups = compute_top_actions_per_team(ds.exposures, top_n=1)
+    assert len(top_groups) == 2
+
+    health_items = compute_target_health(ds.exposures, targets=list(ds.targets.values()))
+    assert len(health_items) == 2
+    pal_ctx = resolve_palette_context(object())
+    health_html = render_app_health_html(health_items, pal_ctx, title="App Health")
+    assert "doxtr-secops-health-card" in health_html
+    assert "1 Active Incident" in health_html
+    health_epub = render_app_health_html(health_items, pal_ctx, title="App Health", epub=True)
+    ET.fromstring(health_epub)
+    health_tex = render_app_health_latex(health_items, pal_ctx, title="App Health 100%")
+    assert r"\begin{tikzpicture}" in health_tex
+    assert r"App Health 100\%" in health_tex
+    assert len(build_app_health_docutils_nodes(health_items, title="Health")) == 2
 
     mat_nodes = build_matrix_nodes(ds.exposures, link_resolver=resolver, caption="Exposure Matrix")
     assert len(mat_nodes) == 1

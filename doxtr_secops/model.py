@@ -65,7 +65,8 @@ class TargetRecord:
     target_id: str
     target_name: str
     team: str
-    department: str = ""
+    value_stream: str = ""
+    art: str = ""
     environment: str = ""
     exposure: Tuple[str, ...] = ()
     target_exposures: Tuple[str, ...] = ()
@@ -221,6 +222,7 @@ class ResolvedExposure:
     priority: str = "scheduled"
     priority_label: str = "scheduled (P2)"
     priority_score: int = 0
+    base_priority_score: int = 0
     priority_rank: int = 2
     priority_reasons: Tuple[str, ...] = ()
     criticality_label: str = ""
@@ -230,6 +232,11 @@ class ResolvedExposure:
     reachability: str = ""
     cvss_network_vector: bool = False
     cvss_zero_click_unauth: bool = False
+
+    @property
+    def is_active_incident(self) -> bool:
+        """Return ``True`` when the finding is an open security incident."""
+        return self.item.item_type == "incident" and self.state_bucket == "open"
 
     @property
     def exposure_label(self) -> str:
@@ -270,6 +277,7 @@ class GroupMetrics:
     bridge_open_count: int = 0
     immediate_open_count: int = 0
     urgent_open_count: int = 0
+    active_incident_open_count: int = 0
     ttf_count: int = 0
     ttf_avg_days: Optional[float] = None
     ttf_median_days: Optional[float] = None
@@ -299,6 +307,33 @@ class SummaryMetrics:
     overall: GroupMetrics
     group_by: str
     groups: List[GroupMetrics] = field(default_factory=list)
+
+
+@dataclass
+class TargetHealth:
+    """Aggregated security health summary for one target / application."""
+
+    target_id: str
+    target_name: str
+    value_stream: str = ""
+    art: str = ""
+    team: str = ""
+    environment: str = ""
+    exposure: Tuple[str, ...] = ()
+    is_internet_facing: bool = False
+    is_network_bridge: bool = False
+    criticality_label: str = ""
+    max_score: int = 0
+    max_priority: str = "defer"
+    max_priority_label: str = "defer (P3)"
+    open_count: int = 0
+    closed_count: int = 0
+    p0_count: int = 0
+    p1_count: int = 0
+    active_incident_count: int = 0
+    overdue_count: int = 0
+    kev_open_count: int = 0
+    posture_summary: str = "Clean"
 
 
 @dataclass

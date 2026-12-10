@@ -1,59 +1,62 @@
 # doxtr-secops
 
-Multi-team security advisory, CVE, bug bounty, risk, and incident remediation tracker extension for Sphinx, integrated with `doxtr-data-core`, `doxtr-roadmap`, `doxtr-theme-core`, and `doxtr-xlink`.
+Air-gapped Hub-and-Spoke security advisory, CVE, bug bounty, risk, and incident remediation tracker for Sphinx + container CLI/TUI, integrated with `doxtr-data-core`, `doxtr-roadmap`, `doxtr-theme-core`, and `doxtr-xlink`.
+
+## Hub-and-Spoke Container Workflow
+
+Non-Git teams edit scoped `team-<name>.xlsx` workbooks offline (4 green columns + optional collapsible triage controls + `New Findings` tab), while Security Champions, ART Security Architects, and Value Stream Leads run `doxtr-secops` inside a container (`doxtr/reactor` or `docker/Dockerfile.cli`) over a bind-mounted repository:
+
+```text
+secops-repo/
+├── secops.toml                 # Shared paths, PI/sprint calendars, taxonomies & weights
+├── catalog/
+│   ├── assets.yaml             # SAFe Value Stream -> ART -> Team -> Target catalog
+│   └── cve-cache.json          # Optional offline CVE enrichment lookup
+├── data/
+│   ├── items.csv               # Shared CVEs, advisories, incidents, risks
+│   ├── pi_sprints.csv          # Shared doxtr-roadmap PI & Sprint calendar
+│   └── remediations/<art>/team-<slug>.csv   # Git-diffable sharded team records
+├── inbox/                      # Untracked drop-zone for returned .xlsx files
+├── outbox/                     # Generated scoped team .xlsx files
+└── docs/                       # Sphinx portal (conf.py, index.rst)
+```
+
+### Day-in-the-Life CLI & TUI Commands
+
+```bash
+# Scaffold a new Hub-and-Spoke repository (with optional 3-command Makefile)
+doxtr-secops init ./secops-repo --with-makefile
+
+# Export scoped team .xlsx templates (includes implied exposures & live Excel formulas)
+doxtr-secops export-xlsx --art Payments-ART --out ./outbox
+
+# Validate and merge returned .xlsx/.ods files from inbox/ into sharded CSVs
+doxtr-secops ingest ./inbox --dry-run
+doxtr-secops ingest ./inbox --archive ./inbox/processed
+
+# Launch interactive Textual TUI inside container (docker run --rm -it ...)
+doxtr-secops tui --team Checkout
+
+# Offline validation & terminal posture roll-up
+doxtr-secops validate --strict
+doxtr-secops status --top-n 3
+```
 
 ## Features
 
-- **Unified Finding Types**: Tracks `cve`, `advisory`, `bug_bounty`, `risk`, and `incident` findings against targets and rebranded internal products.
-- **Multi-Angle Network Exposure & Bridge Detection**: Mandatory `targets.exposure` supports multi-value network zones (`internet`, `partner`, `dmz`, `intranet`, `isolated`) such as `internet;intranet` (automatically flagged with `[BRIDGE]`) and optional component-scoped zones (`internet:envoy;intranet:postgres`).
-- **SSVC + P0–P3 Risk-Based Prioritization**: Computes a `0–100` `priority_score`, SSVC/P0–P3 tier (`immediate (P0)`, `urgent (P1)`, `scheduled (P2)`, `defer (P3)`), and explainable `priority_reasons` from finding severity, CVSS/EPSS/KEV/vector (`AV:N/PR:N/UI:N`), `exploit_maturity`, `exposure` + bridge bonus, `environment`, `criticality` (`critical (CR0)`–`low (CR3)`), `data_classification`, `auth_boundary`, `compliance`, `compensating_control`, and `reachability`. Default table sorting elevates open internet-facing and highest-priority exposures first.
-- **Customizable Classification Tables**: Override labels, input aliases, weights, and score thresholds in `conf.py` via `doxtr_secops_criticality_map`, `doxtr_secops_environment_map`, `doxtr_secops_data_classification_map`, `doxtr_secops_priority_map`, and `doxtr_secops_priority_weights`.
-- **CVE & Offline Metadata Support**: First-class `cve` item type, optional `cve_ids`, `cvss_score`, `cvss_vector`, `cwe`, `kev`, `epss`, and `exploit_maturity` metadata, and offline CVE linking via `doxtr-xlink` or configurable URL templates (defaulting to NVD).
-- **Spreadsheet Backends**: Loads `targets`, `items`, and `remediations` from a directory of CSV/TSV files, a single `.xlsx` / `.xlsm` / `.ods` / `.fods` workbook, or explicit mixed file overrides.
-- **Automated Exposure Synthesis**: Evaluates `affected_components` and `affected_versions` (PEP-440/SemVer comparator ranges and natural-version fallbacks) against `targets.components` and synthesizes implied open (`unpatched`) rows when no remediation entry exists.
-- **doxtr-roadmap PI/Sprint Integration**: Resolves `planned_pi`, `planned_sprint`, and `planned_date` against shared `doxtr_period_calendars` / `doxtr_roadmap_period_calendars` / `doxtr_secops_period_calendars` and renders PlantUML Gantt timelines (`doxtr-roadmap`) or native inline SVG timelines.
-- **Secops Directives & Inline Role**:
-  - `.. secops-view::` (unified view with `:view: table | matrix | summary | timeline`)
-  - `.. secops-table::`, `.. secops-matrix::`, `.. secops-summary::`, `.. secops-timeline::`
-  - `:secops:` inline role for live metrics (including `metric:internet_open_count` and `metric:immediate_open_count`) or item/target references
-- **Build-Time Guardrails**: Detects missing mandatory target columns/values (`exposure`, `criticality`, `environment`, `team`), invalid taxonomy/enum values, broken foreign keys, duplicate remediation keys, invalid/inconsistent lifecycle dates, overdue open items, and unplanned open items past grace period (with `:strict:` / `doxtr_secops_strict` CI mode).
-- **Full Doxtr Builder Matrix**: HTML (interactive sort/filter + light/dark `doxtr-theme-core`), LaTeX/PDF (`doxtr-pdf-layout-core`), EPUB (strict XHTML5 + `doxtr-epub-layout-core`), and Confluence (`sphinxcontrib-confluencebuilder`).
+- **SAFe Hierarchy & YAML Asset Catalog**: Optional `value_stream` and `art` dimensions via `catalog/assets.yaml` (hierarchical or flat) or CSV/XLSX/ODS `targets`.
+- **Multi-Angle Network Exposure & Bridge Detection**: Mandatory `targets.exposure` supports multi-value zones (`internet`, `partner`, `dmz`, `intranet`, `isolated`) such as `internet;intranet` (`[BRIDGE]`) and component-scoped zones (`internet:envoy;intranet:postgres`).
+- **SSVC + P0–P3 Risk-Based Prioritization**: Computes a `0–100` `priority_score`, SSVC/P0–P3 tier (`immediate (P0)`–`defer (P3)`), and explainable `priority_reasons` incorporating severity, CVSS/EPSS/KEV, `exploit_maturity`, `exposure` + bridge, `environment`, `criticality`, `data_classification`, `auth_boundary`, `compliance`, **Active Incident (+15)**, **SLA Breach (+10)**, `compensating_control`, and `reachability`.
+- **Offline-First Sphinx Directives & Inline Role**:
+  - `.. secops-filter-bar::`: Self-contained `file://`-compatible cascading SAFe pill filter bar (`Value Stream → ART → Team → Target → Priority → State → PI/Sprint`).
+  - `.. secops-app-health::`: Side-by-side Application Health Summary Strip across HTML, LaTeX/PDF (TikZ), EPUB3, and Confluence.
+  - `.. secops-top-actions::`: "What Each Team Must Do First" top-N roll-up matrix ordered worst-first.
+  - `.. secops-view::`, `.. secops-table::`, `.. secops-matrix::`, `.. secops-summary::`, `.. secops-timeline::`, and `:secops:` inline metrics/links.
+- **Zero External CDN Dependencies**: All HTML sorting, filtering, charts, and SAFe facet pills run 100% offline from `file://`.
+- **Scoped `.xlsx` Round-Trip Guardrails**: Live Excel/LibreOffice formulas matching Python scoring, soft sheet protection, read-only tamper detection, stale-row conflict checks, deterministic `SEC-<team>-NNN` IDs, and offline `Impact × Exploitability` triage on `New Findings`.
 
-## Quickstart
+## Installation
 
-Add `doxtr_secops` to `extensions` in `conf.py`:
-
-```python
-extensions = [
-    "doxtr_secops",
-    "doxtr_roadmap",  # optional for PlantUML timeline rendering
-]
-
-doxtr_secops_source = "data/secops"  # directory of CSVs or path to .xlsx/.ods workbook
-doxtr_period_calendars = {
-    "current-pi": {"file": "data/pi_sprints.csv", "section": "PI"},
-}
-
-# Optional: remap criticality / environment / data classification labels & aliases
-doxtr_secops_criticality_map = {
-    "critical": "critical (RL0)",
-    "high": "high (RL1)",
-    "medium": "medium (RL2)",
-    "low": "low (RL3)",
-}
-```
-
-Then embed live security views in any `.rst` page:
-
-```rst
-.. secops-summary:: Organization Security Posture
-   :group-by: priority
-
-.. secops-view:: Internet-Facing Open Triage Queue
-   :state: open
-   :exposure: internet
-   :view: table
-
-.. secops-timeline:: Remediation Roadmap
-   :group-by: pi
+```bash
+pip install "doxtr-secops[all]"   # includes CLI, Textual TUI, and doxtr-roadmap
 ```

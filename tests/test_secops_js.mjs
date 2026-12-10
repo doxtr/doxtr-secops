@@ -43,3 +43,25 @@ test("compareValues sorts SSVC P0-P3, CR0-CR3, RL0-RL3, and exposure strings", (
   assert.ok(secops.compareValues("internet, intranet [BRIDGE]", "internet", "desc") < 0);
   assert.ok(secops.compareValues("internet", "intranet", "desc") < 0);
 });
+
+test("matchesFacetSelection and computeFacetOptions cascade SAFe facets and counts", () => {
+  const rows = [
+    { vs: "Commerce", art: "Payments", team: "Checkout", target: "Checkout API", priority: "immediate (P0)", state: "open", pi: "PI-2027-Q1" },
+    { vs: "Commerce", art: "Payments", team: "Ledger", target: "Ledger Core", priority: "urgent (P1)", state: "open", pi: "PI-2027-Q1" },
+    { vs: "Commerce", art: "Identity", team: "Auth", target: "IdP", priority: "scheduled (P2)", state: "closed", pi: "PI-2026-Q4" },
+    { vs: "Platform", art: "Core", team: "Edge", target: "Gateway", priority: "immediate (P0)", state: "open", pi: "PI-2027-Q1" },
+  ];
+
+  assert.equal(secops.matchesFacetSelection(rows[0], {}), true);
+  assert.equal(secops.matchesFacetSelection(rows[0], { vs: ["Commerce"], art: ["Payments"] }), true);
+  assert.equal(secops.matchesFacetSelection(rows[1], { team: ["Checkout", "Ledger"] }), true);
+  assert.equal(secops.matchesFacetSelection(rows[2], { vs: ["Commerce"], state: ["open"] }), false);
+
+  const optsCommerce = secops.computeFacetOptions(rows, { vs: ["Commerce"] }, ["vs", "art", "team", "state"]);
+  assert.deepEqual(optsCommerce.art.map((o) => [o.value, o.count]), [["Identity", 1], ["Payments", 2]]);
+  assert.deepEqual(optsCommerce.team.map((o) => o.value), ["Auth", "Checkout", "Ledger"]);
+
+  const optsPayments = secops.computeFacetOptions(rows, { vs: ["Commerce"], art: ["Payments"] }, ["vs", "art", "team", "state"]);
+  assert.deepEqual(optsPayments.team.map((o) => [o.value, o.count]), [["Checkout", 1], ["Ledger", 1]]);
+  assert.deepEqual(optsPayments.state.map((o) => [o.value, o.count]), [["open", 2]]);
+});

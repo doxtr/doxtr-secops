@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from doxtr_data_core.model import Cell, TableModel, unmerge_table
 from doxtr_data_core.readers import load_table_from_file
 
+from .catalog import load_targets_from_yaml
 from .model import (
     CVE_FIND_RE,
     CVE_ID_RE,
@@ -33,6 +34,7 @@ from .versions import (
 
 _EXCEL_FORMATS = frozenset({".xlsx", ".xlsm"})
 _ODS_FORMATS = frozenset({".ods", ".fods"})
+_YAML_FORMATS = frozenset({".yaml", ".yml"})
 _WORKBOOK_FORMATS = _EXCEL_FORMATS | _ODS_FORMATS
 
 _HEADER_ALIASES: Dict[str, str] = {
@@ -41,8 +43,13 @@ _HEADER_ALIASES: Dict[str, str] = {
     "target_name": "target_name",
     "name": "name",
     "team": "team",
-    "department": "department",
-    "dept": "department",
+    "value_stream": "value_stream",
+    "vs": "value_stream",
+    "valuestream": "value_stream",
+    "art": "art",
+    "release_train": "art",
+    "agile_release_train": "art",
+    "train": "art",
     "environment": "environment",
     "env": "environment",
     "exposure": "exposure",
@@ -162,11 +169,23 @@ def _resolve_path(
     return cand if cand.exists() else None
 
 
+def _collect_delimited_in_dir(directory: Path) -> List[Path]:
+    """Recursively collect sorted ``*.csv`` and ``*.tsv`` files inside *directory*."""
+    found: List[Path] = []
+    for entry in sorted(directory.rglob("*")):
+        if entry.is_file() and entry.suffix.lower() in (".csv", ".tsv"):
+            found.append(entry.resolve())
+    return found
+
+
 def _expand_file_specs(
     raw_spec: str,
     base_dirs: Sequence[Path],
+    *,
+    allow_empty: bool = False,
+    allow_dir: bool = False,
 ) -> List[Path]:
-    """Expand comma/whitespace-separated paths or globs into concrete existing files."""
+    """Expand comma/semicolon-separated paths, directories, or recursive globs into files."""
     if not raw_spec or not raw_spec.strip():
         return []
     tokens = [tok.strip() for tok in re.split(r"[,;\n]+", raw_spec) if tok.strip()]
@@ -180,7 +199,7 @@ def _expand_file_specs(
             search_bases = [Path("/")] if os.path.isabs(tok) else list(base_dirs) + [Path.cwd()]
             for base in search_bases:
                 pattern = tok if os.path.isabs(tok) else str(base / tok)
-                for m in sorted(glob.glob(pattern)):
+                for m in sorted(glob.glob(pattern, recursive=True)):
                     mp = Path(m).resolve()
                     if mp.is_file() and mp not in seen:
                         seen.add(mp)
@@ -188,13 +207,22 @@ def _expand_file_specs(
                         matched_any = True
                 if matched_any:
                     break
-            if not matched_any:
+            if not matched_any and not allow_empty:
                 raise FileNotFoundError(f"Secops input pattern matched no files: {tok!r}")
         else:
             p = _resolve_path(tok, base_dirs)
             if p is None:
+                if allow_empty:
+                    continue
                 raise FileNotFoundError(f"Secops input path not found: {tok!r}")
-            if p not in seen:
+            if p.is_dir():
+                if not allow_dir:
+                    raise ValueError(f"Expected file path, got directory: {p!s}")
+                for fp in _collect_delimited_in_dir(p):
+                    if fp not in seen:
+                        seen.add(fp)
+                        resolved.append(fp)
+            elif p not in seen:
                 seen.add(p)
                 resolved.append(p)
     return resolved
@@ -424,7 +452,8 @@ def _parse_targets(model: TableModel, source_label: str, issues: List[Validation
                 target_id=target_id,
                 target_name=vals.get("target_name", "") or target_id,
                 team=vals.get("team", ""),
-                department=vals.get("department", ""),
+                value_stream=vals.get("value_stream", ""),
+                art=vals.get("art", ""),
                 environment=vals.get("environment", "").strip(),
                 exposure=parsed_exp.all_zones,
                 target_exposures=parsed_exp.target_zones,
@@ -688,15 +717,35 @@ def load_secops_tables(
             raise FileNotFoundError(f"Secops source path not found: {source!r}")
 
         if src_path.is_dir():
-            t_file = _find_csv_in_dir(src_path, "targets")
-            i_file = _find_csv_in_dir(src_path, "items")
-            r_file = _find_csv_in_dir(src_path, "remediations")
+            t_file = (
+                _find_csv_in_dir(src_path, "targets")
+                or _resolve_path("catalog/assets.yaml", (src_path,))
+                or _resolve_path("catalog/assets.yml", (src_path,))
+                or _resolve_path("assets.yaml", (src_path,))
+                or _resolve_path("assets.yml", (src_path,))
+                or _resolve_path("data/targets.csv", (src_path,))
+            )
+            i_file = (
+                _find_csv_in_dir(src_path, "items")
+                or _resolve_path("data/items.csv", (src_path,))
+            )
+            r_file = (
+                _find_csv_in_dir(src_path, "remediations")
+                or _resolve_path("data/remediations.csv", (src_path,))
+            )
             if t_file and not targets_path:
                 resolved_targets_files.append((t_file, None))
             if i_file and not items_path:
                 resolved_items_files.append((i_file, None))
-            if r_file and not remediations_path:
-                resolved_rem_files.append((r_file, None))
+            if not remediations_path:
+                if r_file:
+                    resolved_rem_files.append((r_file, None))
+                else:
+                    for r_dir_name in ("remediations", "data/remediations"):
+                        r_dir = src_path / r_dir_name
+                        if r_dir.is_dir():
+                            resolved_rem_files.extend((fp, None) for fp in _collect_delimited_in_dir(r_dir))
+                            break
         elif src_path.suffix.lower() in _WORKBOOK_FORMATS:
             sheet_names = _get_workbook_sheet_names(src_path)
             t_sheet = _match_sheet_name(sheet_names, "targets")
@@ -719,11 +768,19 @@ def load_secops_tables(
     if items_path:
         resolved_items_files = [(p, None) for p in _expand_file_specs(items_path, search_bases)]
     if remediations_path:
-        resolved_rem_files = [(p, None) for p in _expand_file_specs(remediations_path, search_bases)]
+        resolved_rem_files = [
+            (p, None)
+            for p in _expand_file_specs(
+                remediations_path,
+                search_bases,
+                allow_empty=True,
+                allow_dir=True,
+            )
+        ]
 
     if not resolved_targets_files:
         raise ValueError(
-            "Secops targets table is required (could not locate 'targets' CSV or worksheet)."
+            "Secops targets table is required (could not locate 'targets' CSV/YAML or worksheet)."
         )
     if not resolved_items_files:
         raise ValueError(
@@ -744,9 +801,12 @@ def load_secops_tables(
     targets: List[TargetRecord] = []
     for path, sheet in resolved_targets_files:
         _note(path)
-        label = f"{path.name}!{sheet}" if sheet else str(path)
-        model = _load_model(path, sheet=sheet)
-        targets.extend(_parse_targets(model, label, issues))
+        if sheet is None and path.suffix.lower() in _YAML_FORMATS:
+            targets.extend(load_targets_from_yaml(path, issues))
+        else:
+            label = f"{path.name}!{sheet}" if sheet else str(path)
+            model = _load_model(path, sheet=sheet)
+            targets.extend(_parse_targets(model, label, issues))
 
     items: List[ItemRecord] = []
     for path, sheet in resolved_items_files:

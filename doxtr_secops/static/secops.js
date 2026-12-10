@@ -5,6 +5,18 @@
   var SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1 };
   var TIER_CODE_RE = /(?:^|[\s(])(?:CR|RL|C|P)(\d)(?:$|[\s)])/i;
   var EXPOSURE_ORDER = { internet: 5, partner: 4, dmz: 3, intranet: 2, isolated: 1 };
+  var FACET_ORDER = ["vs", "art", "team", "target", "priority", "state", "pi", "sprint", "type"];
+  var FACET_LABELS = {
+    vs: "Value Stream",
+    art: "ART",
+    team: "Team",
+    target: "App / Target",
+    priority: "Priority",
+    state: "State",
+    pi: "PI",
+    sprint: "Sprint",
+    type: "Type",
+  };
 
   function parseNumeric(text) {
     if (text === null || text === undefined) return null;
@@ -156,6 +168,93 @@
     });
   }
 
+  function matchesFacetSelection(rowMeta, activeFacets) {
+    if (!activeFacets) return true;
+    var keys = Object.keys(activeFacets);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var selected = activeFacets[k];
+      if (!selected || !selected.length) continue;
+      var val = rowMeta && rowMeta[k] !== undefined && rowMeta[k] !== null ? String(rowMeta[k]) : "";
+      if (selected.indexOf(val) === -1) return false;
+    }
+    return true;
+  }
+
+  function sortFacetOptionValues(facetKey, values) {
+    return values.slice().sort(function (a, b) {
+      if (facetKey === "priority") {
+        var ra = parseSeverityRank(a);
+        var rb = parseSeverityRank(b);
+        if (ra !== null && rb !== null && ra !== rb) return rb - ra;
+      }
+      if (facetKey === "state") {
+        if (a === "open" && b !== "open") return -1;
+        if (b === "open" && a !== "open") return 1;
+      }
+      return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+    });
+  }
+
+  function computeFacetOptions(rowMetas, activeFacets, facetKeys) {
+    var keys = facetKeys && facetKeys.length ? facetKeys : FACET_ORDER;
+    var out = {};
+    keys.forEach(function (k) {
+      var otherActive = {};
+      Object.keys(activeFacets || {}).forEach(function (ak) {
+        if (ak !== k && activeFacets[ak] && activeFacets[ak].length) {
+          otherActive[ak] = activeFacets[ak];
+        }
+      });
+      var counts = {};
+      var allSeen = {};
+      (rowMetas || []).forEach(function (rm) {
+        var rawVal = rm && rm[k] !== undefined && rm[k] !== null ? String(rm[k]).trim() : "";
+        if (!rawVal) return;
+        allSeen[rawVal] = true;
+        if (matchesFacetSelection(rm, otherActive)) {
+          counts[rawVal] = (counts[rawVal] || 0) + 1;
+        }
+      });
+      var selectedList = (activeFacets && activeFacets[k]) ? activeFacets[k] : [];
+      var vals = sortFacetOptionValues(k, Object.keys(allSeen));
+      var items = [];
+      vals.forEach(function (v) {
+        var c = counts[v] || 0;
+        var isActive = selectedList.indexOf(v) !== -1;
+        if (c > 0 || isActive) {
+          items.push({ value: v, count: c, active: isActive });
+        }
+      });
+      if (items.length > 0) {
+        out[k] = items;
+      }
+    });
+    return out;
+  }
+
+  function readContainerRowMetas(container) {
+    var scriptEl = container.querySelector("script.doxtr-secops-row-meta");
+    if (!scriptEl) return [];
+    try {
+      var parsed = JSON.parse(scriptEl.textContent || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  function readCardFacetMeta(card) {
+    return {
+      vs: card.getAttribute("data-secops-vs") || "",
+      art: card.getAttribute("data-secops-art") || "",
+      team: card.getAttribute("data-secops-team") || "",
+      target: card.getAttribute("data-secops-target") || "",
+      priority: card.getAttribute("data-secops-priority") || "",
+      state: card.getAttribute("data-secops-state") || "",
+    };
+  }
+
   function initSecopsContainer(container) {
     var table = container.querySelector("table.doxtr-secops-table");
     if (!table || table.dataset.secopsInit === "1") return;
@@ -164,6 +263,7 @@
     var tbody = table.querySelector("tbody");
     if (!tbody) return;
 
+    var rowMetas = readContainerRowMetas(container);
     var dataTrs = Array.prototype.slice.call(tbody.querySelectorAll("tr"));
     dataTrs.forEach(function (tr, idx) {
       tr.dataset.secopsOrigIndex = String(idx);
@@ -171,12 +271,18 @@
 
     var filterInput = container.querySelector(".doxtr-secops-filter-input");
     var countBadge = container.querySelector(".doxtr-secops-count");
+    var pageFacets = {};
+    var localFacets = {};
 
     function applyFilter() {
       var q = filterInput ? filterInput.value : "";
       var visible = 0;
-      dataTrs.forEach(function (tr) {
-        var ok = matchesFilterQuery(tr.textContent || "", q);
+      dataTrs.forEach(function (tr, idx) {
+        var rm = rowMetas[idx] || {};
+        var okText = matchesFilterQuery(tr.textContent || "", q);
+        var okPage = matchesFacetSelection(rm, pageFacets);
+        var okLocal = matchesFacetSelection(rm, localFacets);
+        var ok = okText && okPage && okLocal;
         tr.classList.toggle("doxtr-secops-hidden", !ok);
         if (ok) visible++;
       });
@@ -184,6 +290,16 @@
         countBadge.textContent = visible + " of " + dataTrs.length + " rows";
       }
     }
+
+    container._secopsSetPageFacets = function (facets) {
+      pageFacets = facets || {};
+      applyFilter();
+    };
+    container._secopsSetLocalFacets = function (facets) {
+      localFacets = facets || {};
+      applyFilter();
+    };
+    container._secopsRowMetas = rowMetas;
 
     if (filterInput) {
       filterInput.addEventListener("input", applyFilter);
@@ -250,11 +366,165 @@
     }
   }
 
+  function initFilterBar(bar) {
+    if (bar.dataset.secopsBarInit === "1") return;
+    bar.dataset.secopsBarInit = "1";
+
+    var isLocal = bar.getAttribute("data-secops-local") === "1";
+    var scope = bar.getAttribute("data-secops-scope") || "default";
+    var rawFacets = bar.getAttribute("data-secops-facets") || "vs,art,team,target,priority,state,pi";
+    var facetKeys = rawFacets.split(/[\s,;]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
+
+    var targetContainers = [];
+    var targetCards = [];
+    var allRowMetas = [];
+
+    if (isLocal) {
+      var own = bar.closest(".doxtr-secops-container");
+      if (own) {
+        targetContainers.push(own);
+        allRowMetas = own._secopsRowMetas || readContainerRowMetas(own);
+      }
+    } else {
+      var containers = document.querySelectorAll(".doxtr-secops-container");
+      for (var i = 0; i < containers.length; i++) {
+        var c = containers[i];
+        var tb = c.querySelector(".doxtr-secops-toolbar");
+        var cScope = tb ? (tb.getAttribute("data-secops-scope") || "default") : "default";
+        if (cScope === scope) {
+          targetContainers.push(c);
+          var rms = c._secopsRowMetas || readContainerRowMetas(c);
+          allRowMetas = allRowMetas.concat(rms);
+        }
+      }
+      var strips = document.querySelectorAll(".doxtr-secops-health-strip");
+      for (var j = 0; j < strips.length; j++) {
+        var st = strips[j];
+        var sScope = st.getAttribute("data-secops-scope") || "default";
+        if (sScope === scope) {
+          var cards = st.querySelectorAll(".doxtr-secops-health-card");
+          for (var k = 0; k < cards.length; k++) {
+            targetCards.push(cards[k]);
+            if (targetContainers.length === 0) {
+              allRowMetas.push(readCardFacetMeta(cards[k]));
+            }
+          }
+        }
+      }
+    }
+
+    var activeFacets = {};
+    var bodyWrap = document.createElement("div");
+    bodyWrap.className = "doxtr-secops-filter-bar-body";
+    bar.appendChild(bodyWrap);
+
+    function applySelections() {
+      targetContainers.forEach(function (c) {
+        if (isLocal && typeof c._secopsSetLocalFacets === "function") {
+          c._secopsSetLocalFacets(activeFacets);
+        } else if (!isLocal && typeof c._secopsSetPageFacets === "function") {
+          c._secopsSetPageFacets(activeFacets);
+        }
+      });
+      if (!isLocal) {
+        targetCards.forEach(function (card) {
+          var ok = matchesFacetSelection(readCardFacetMeta(card), activeFacets);
+          card.classList.toggle("doxtr-secops-hidden", !ok);
+        });
+      }
+      renderBar();
+    }
+
+    function renderBar() {
+      bodyWrap.innerHTML = "";
+      var optionsByFacet = computeFacetOptions(allRowMetas, activeFacets, facetKeys);
+      var hasAny = false;
+      var hasActive = false;
+
+      facetKeys.forEach(function (fk) {
+        var opts = optionsByFacet[fk];
+        if (!opts || !opts.length) return;
+        hasAny = true;
+
+        var row = document.createElement("div");
+        row.className = "doxtr-secops-facet-row";
+
+        var lbl = document.createElement("span");
+        lbl.className = "doxtr-secops-facet-label";
+        lbl.textContent = (FACET_LABELS[fk] || fk) + ":";
+        row.appendChild(lbl);
+
+        var pills = document.createElement("div");
+        pills.className = "doxtr-secops-facet-pills";
+
+        opts.forEach(function (opt) {
+          if (opt.active) hasActive = true;
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "doxtr-secops-pill" + (opt.active ? " is-active" : "");
+          btn.setAttribute("aria-pressed", opt.active ? "true" : "false");
+
+          var txtSpan = document.createElement("span");
+          txtSpan.textContent = opt.value;
+          btn.appendChild(txtSpan);
+
+          var cntSpan = document.createElement("span");
+          cntSpan.className = "doxtr-secops-pill-count";
+          cntSpan.textContent = String(opt.count);
+          btn.appendChild(cntSpan);
+
+          btn.addEventListener("click", function () {
+            var list = activeFacets[fk] ? activeFacets[fk].slice() : [];
+            var pos = list.indexOf(opt.value);
+            if (pos === -1) {
+              list.push(opt.value);
+            } else {
+              list.splice(pos, 1);
+            }
+            if (list.length) {
+              activeFacets[fk] = list;
+            } else {
+              delete activeFacets[fk];
+            }
+            applySelections();
+          });
+          pills.appendChild(btn);
+        });
+
+        row.appendChild(pills);
+        bodyWrap.appendChild(row);
+      });
+
+      if (hasActive) {
+        var ctrlRow = document.createElement("div");
+        ctrlRow.className = "doxtr-secops-facet-actions";
+        var resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "doxtr-secops-pill doxtr-secops-pill-reset";
+        resetBtn.textContent = "Reset filters";
+        resetBtn.addEventListener("click", function () {
+          activeFacets = {};
+          applySelections();
+        });
+        ctrlRow.appendChild(resetBtn);
+        bodyWrap.appendChild(ctrlRow);
+      }
+
+      bar.classList.toggle("doxtr-secops-hidden", !hasAny);
+    }
+
+    renderBar();
+  }
+
   function initAllSecopsTables() {
     if (typeof document === "undefined") return;
     var containers = document.querySelectorAll(".doxtr-secops-container");
     for (var i = 0; i < containers.length; i++) {
       initSecopsContainer(containers[i]);
+    }
+    var bars = document.querySelectorAll(".doxtr-secops-filter-bar");
+    for (var j = 0; j < bars.length; j++) {
+      initFilterBar(bars[j]);
     }
   }
 
@@ -267,12 +537,16 @@
   }
 
   var api = {
+    FACET_ORDER: FACET_ORDER,
+    FACET_LABELS: FACET_LABELS,
     parseNumeric: parseNumeric,
     parseSeverityRank: parseSeverityRank,
     parseExposureRank: parseExposureRank,
     compareValues: compareValues,
     tokenizeFilterQuery: tokenizeFilterQuery,
     matchesFilterQuery: matchesFilterQuery,
+    matchesFacetSelection: matchesFacetSelection,
+    computeFacetOptions: computeFacetOptions,
     sortRowRecords: sortRowRecords,
     initAllSecopsTables: initAllSecopsTables,
   };

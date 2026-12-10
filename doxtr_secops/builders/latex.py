@@ -7,7 +7,13 @@ from typing import Any
 from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
-from ..nodes import secops_summary_node, secops_timeline_svg_node
+from ..nodes import (
+    secops_app_health_node,
+    secops_filter_bar_node,
+    secops_summary_node,
+    secops_timeline_svg_node,
+)
+from ..renderers.health import build_app_health_docutils_nodes, render_app_health_latex
 from ..renderers.summary import (
     build_summary_breakdown_table_node,
     build_summary_docutils_nodes,
@@ -112,6 +118,19 @@ def visit_secops_timeline_svg_latex(visitor: Any, node: nodes.Node) -> None:
     raise nodes.SkipNode
 
 
+def visit_secops_app_health_latex(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_app_health_node`` as TikZ application cards in LaTeX/PDF."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    latex = render_app_health_latex(
+        node["health_items"],
+        palette_ctx,
+        title=node.get("title", ""),
+    )
+    visitor.body.append("\n" + latex + "\n")
+    raise nodes.SkipNode
+
+
 def _is_in_thead(node: nodes.Node) -> bool:
     """Return True when *node* is inside a table header (``nodes.thead``)."""
     parent = getattr(node, "parent", None)
@@ -152,6 +171,18 @@ class SecopsLatexPostTransform(SphinxPostTransform):
                 taxonomy=tl_node.get("taxonomy"),
             )
             tl_node.replace_self(replacement)
+
+        for health_node in list(self.document.findall(secops_app_health_node)):
+            health_latex = render_app_health_latex(
+                health_node["health_items"],
+                palette_ctx,
+                title=health_node.get("title", ""),
+            )
+            health_node.replace_self([nodes.raw("", health_latex, format="latex")])
+
+        for fbar_node in list(self.document.findall(secops_filter_bar_node)):
+            if fbar_node.parent is not None:
+                fbar_node.parent.remove(fbar_node)
 
         for table_node in list(self.document.findall(nodes.table)):
             if "doxtr-secops-table" not in table_node.get("classes", []):

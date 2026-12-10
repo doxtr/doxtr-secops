@@ -52,6 +52,8 @@ DEFAULT_PRIORITY_WEIGHTS: Dict[str, Any] = {
         "privileged": -2,
     },
     "compliance_present": 3,
+    "active_incident": 15,
+    "sla_overdue": 10,
     "compensating_control": {
         "none": 0,
         "partial": -10,
@@ -76,6 +78,7 @@ class PriorityResult:
     reasons: Tuple[str, ...]
     cvss_network_vector: bool
     cvss_zero_click_unauth: bool
+    base_score: int = 0
 
 
 def merge_priority_weights(overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -146,6 +149,25 @@ def _dim_weight(
     return float(tax_map.weight_for(canonical)) if canonical else 0.0
 
 
+def get_dampener_weights(weights: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, int]]:
+    """Return effective integer deltas for ``compensating_control`` and ``reachability``."""
+    w = merge_priority_weights(weights)
+    ctrl_raw = w.get("compensating_control") or {}
+    reach_raw = w.get("reachability") or {}
+    return {
+        "compensating_control": {
+            "none": int(round(float(ctrl_raw.get("none", 0)))),
+            "partial": int(round(float(ctrl_raw.get("partial", -10)))),
+            "strong": int(round(float(ctrl_raw.get("strong", -22)))),
+        },
+        "reachability": {
+            "verified": int(round(float(reach_raw.get("verified", 6)))),
+            "assumed": int(round(float(reach_raw.get("assumed", 0)))),
+            "unreachable": int(round(float(reach_raw.get("unreachable", -28)))),
+        },
+    }
+
+
 def compute_priority(
     *,
     item: "ItemRecord",
@@ -156,6 +178,8 @@ def compute_priority(
     is_network_bridge: bool,
     compensating_control: str = "",
     reachability: str = "",
+    is_open: bool = True,
+    is_overdue: bool = False,
     taxonomy: Optional[TaxonomyConfig] = None,
     weights: Optional[Dict[str, Any]] = None,
 ) -> PriorityResult:
@@ -251,6 +275,20 @@ def compute_priority(
         score += float(w.get("compliance_present", 0))
         reasons.append("compliance")
 
+    # 4b. Open operational urgency signals (active incident & SLA breach)
+    if is_open and (item.item_type or "").strip().lower() == "incident":
+        inc_pts = float(w.get("active_incident", 0))
+        if inc_pts:
+            score += inc_pts
+            reasons.append("active-incident")
+    if is_open and is_overdue:
+        sla_pts = float(w.get("sla_overdue", 0))
+        if sla_pts:
+            score += sla_pts
+            reasons.append("sla-breach")
+
+    base_score_int = int(round(score))
+
     # 5. Remediation context (reachability & compensating controls)
     eff_reach = (reachability or "").strip().lower()
     if eff_reach:
@@ -290,4 +328,5 @@ def compute_priority(
         reasons=tuple(reasons),
         cvss_network_vector=net_vec,
         cvss_zero_click_unauth=zero_click,
+        base_score=base_score_int,
     )
