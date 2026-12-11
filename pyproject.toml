@@ -44,7 +44,7 @@ tui = [
     "textual>=0.60",
 ]
 roadmap = [
-    "doxtr-roadmap>=0.3.0",
+    "doxtr-roadmap>=0.6.0",
     "sphinxcontrib-plantuml>=0.9",
 ]
 all = [
@@ -57,12 +57,12 @@ dev = [
     "rich>=13.0",
     "textual>=0.60",
     "doxtr-xlink>=2.1.0",
-    "doxtr-roadmap>=0.3.0",
+    "doxtr-roadmap>=0.6.0",
     "sphinxcontrib-plantuml>=0.9",
-    "doxtr-theme-core>=0.5.0",
-    "doxtr-pdf-layout-core>=0.1.0",
-    "doxtr-html-layout-core>=0.1.0",
-    "doxtr-epub-layout-core>=0.1.0",
+    "doxtr-theme-core>=0.9.0",
+    "doxtr-pdf-layout-core>=0.2.0",
+    "doxtr-html-layout-core>=0.4.0",
+    "doxtr-epub-layout-core>=0.2.0",
     "sphinxcontrib-confluencebuilder>=2.0",
 ]
 

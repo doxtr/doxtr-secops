@@ -178,6 +178,7 @@ def _construct_plantuml_node(env: Any, puml_string: str, title: str) -> Tuple[An
     import sphinxcontrib.plantuml as scp
 
     node = scp.plantuml("", uml=puml_string)
+    node["_doxtr_image_themed"] = True
     node["alt"] = title
     relfn = env.doc2path(env.docname, base=None)
     node["incdir"] = os.path.dirname(relfn)
@@ -192,15 +193,23 @@ def _construct_plantuml_node(env: Any, puml_string: str, title: str) -> Tuple[An
 
 
 def _mark_dark_ready(sphinx_app: Any, env: Any, png_name: str, *, epub_skip: bool = False) -> None:
+    svg_name = f"{os.path.splitext(png_name)[0]}.svg"
     if sphinx_app is not None:
         try:
             from doxtr_pdf_layout_core import mark_image_dark_ready
             mark_image_dark_ready(sphinx_app, png_name)
         except Exception:
             pass
+        if not epub_skip:
+            try:
+                from doxtr_theme_core import mark_image_native_handled
+                mark_image_native_handled(sphinx_app, png_name, svg_name)
+            except Exception:
+                pass
     if epub_skip and env is not None:
         skip_set = set(getattr(env, "_doxtr_epub_image_skip", ()) or ())
         skip_set.add(png_name)
+        skip_set.add(svg_name)
         env._doxtr_epub_image_skip = skip_set
 
 
@@ -282,17 +291,29 @@ def build_roadmap_puml_nodes(
         "force_dark" in inspect.signature(get_effective_style).parameters
         and "force_dark" in inspect.signature(ColorResolver.from_config).parameters
     )
-    epub_auto_dual = (
-        bname.lower().startswith("epub")
-        and hasattr(env.config, "doxtr_epub_dark_images")
-        and bool(getattr(env.config, "doxtr_epub_dark_images", True))
-        and raw_scheme == "auto"
-        and not is_dark_forced
-        and _theme_core_loaded(env.config)
-        and supports_force_dark
-    )
+    try:
+        from doxtr_theme_core import should_emit_dual_theme_images
+    except ImportError:
+        should_emit_dual_theme_images = None  # type: ignore[assignment]
 
-    if epub_auto_dual:
+    if should_emit_dual_theme_images is not None:
+        auto_dual = (
+            should_emit_dual_theme_images(builder, env.config)
+            and _theme_core_loaded(env.config)
+            and supports_force_dark
+        )
+    else:
+        auto_dual = (
+            bname.lower().startswith("epub")
+            and hasattr(env.config, "doxtr_epub_dark_images")
+            and bool(getattr(env.config, "doxtr_epub_dark_images", True))
+            and raw_scheme == "auto"
+            and not is_dark_forced
+            and _theme_core_loaded(env.config)
+            and supports_force_dark
+        )
+
+    if auto_dual:
         dark_cfg = copy.deepcopy(get_effective_style(env.config, force_dark=True))
         dark_cfg["clean_style"] = True
         dark_delta = dark_cfg.get("bar", {}).get("frame_brightness_delta", 30)
@@ -318,6 +339,9 @@ def build_roadmap_puml_nodes(
         diagram_nodes: List[nodes.Node] = [node, dark_node]
     else:
         _mark_dark_ready(app, env, png_name, epub_skip=False)
+        bfmt = str(getattr(builder, "format", "") or "").lower()
+        if bname.lower().startswith(("html", "epub")) or bfmt == "html":
+            node["classes"] = list(node.get("classes", [])) + ["doxtr-no-dark"]
         diagram_nodes = [node]
 
     if caption:

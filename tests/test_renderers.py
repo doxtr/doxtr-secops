@@ -223,3 +223,50 @@ def test_summary_dashboard_latex_edge_cases():
 
     ctx = resolve_palette_context(_Cfg())
     assert ctx["track"] != "#F8FAFC"
+
+
+def test_secops_html_auto_dual_plantuml_and_wcag_svg_color(tmp_path):
+    from types import SimpleNamespace
+    from docutils import nodes
+    import sphinxcontrib.plantuml as scp
+    from doxtr_secops.renderers.summary import _svg_color
+    from doxtr_secops.renderers.timeline import build_roadmap_puml_nodes, render_timeline_svg
+    from doxtr_theme_core import get_contrast_ratio
+
+    # 1. Concrete non-CSS-var colors in summary.py enforce WCAG contrast
+    bad_palette = {"page": "#101820", "text": "#202020", "text_muted": "#252525", "primary": "#111111"}
+    adj_text = _svg_color(bad_palette, "text", "#000000", use_css_vars=False)
+    assert get_contrast_ratio(adj_text, "#101820") >= 4.5
+    adj_pri = _svg_color(bad_palette, "primary", "#183060", use_css_vars=False)
+    assert get_contrast_ratio(adj_pri, "#101820") >= 3.0
+
+    # 2. render_timeline_svg preserves opaque card frame surface background
+    ds = _sample_dataset(tmp_path)
+    assert ds.exposures
+    pal_ctx = resolve_palette_context(object())
+    svg_html = render_timeline_svg(ds.exposures, palette_ctx=pal_ctx, use_css_vars=False)
+    assert 'class="doxtr-secops-timeline-wrap"' in svg_html
+    assert pal_ctx["palette"]["surface"] in svg_html  # opaque card surface preserved
+
+    # 3. HTML auto emits dual PlantUML nodes marked _doxtr_image_themed inside single figure
+    config = SimpleNamespace(
+        extensions=["doxtr_theme_core", "doxtr_html_layout_core", "doxtr_roadmap", "sphinxcontrib.plantuml"],
+        doxtr_color_scheme="auto",
+        doxtr_dark_mode=False,
+        doxtr_html_dark_images=True,
+        doxtr_semantic_palette={"primary": "#5B21B6", "dark": {"primary": "#C4B5FD", "page": "#111015", "text": "#F3F1F8"}},
+        doxtr_globals={"light": {}},
+    )
+    app = SimpleNamespace(builder=SimpleNamespace(name="html", format="html"), config=config)
+    env = SimpleNamespace(config=config, app=app, docname="sec", doc2path=lambda dn, base=None: "sec.rst")
+    out = build_roadmap_puml_nodes(app, env, ds.exposures, caption="SecOps Roadmap")
+    assert len(out) == 1
+    assert isinstance(out[0], nodes.figure)
+    pumls = [c for c in out[0].children if isinstance(c, scp.plantuml)]
+    assert len(pumls) == 2
+    assert "doxtr-img-light" in pumls[0]["classes"]
+    assert "doxtr-img-dark" in pumls[1]["classes"]
+    assert pumls[0].get("_doxtr_image_themed") is True
+    assert pumls[1].get("_doxtr_image_themed") is True
+    assert "BackGroundColor transparent" in pumls[0]["uml"]
+    assert "BackGroundColor transparent" in pumls[1]["uml"]

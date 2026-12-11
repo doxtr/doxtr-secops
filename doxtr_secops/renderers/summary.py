@@ -46,9 +46,22 @@ def _svg_color(
     *,
     use_css_vars: bool,
 ) -> str:
-    """Return a CSS custom-property color with fallback or a concrete hex value."""
+    """Return a CSS custom-property color with fallback or a WCAG-checked hex value."""
     hex_val = palette.get(key, fallback)
     if not use_css_vars:
+        page_bg = palette.get("page")
+        if (
+            isinstance(page_bg, str)
+            and isinstance(hex_val, str)
+            and key in {"text", "text_muted", "warning", "danger", "success", "primary", "info"}
+        ):
+            try:
+                from doxtr_theme_core import ensure_contrast_fg
+
+                target_ratio = 4.5 if key in {"text", "text_muted"} else 3.0
+                return ensure_contrast_fg(hex_val, page_bg, wcag_level=target_ratio)
+            except Exception:
+                pass
         return hex_val
     css_key = key.replace("_", "-")
     return f"var(--dd-{css_key}, {hex_val})"

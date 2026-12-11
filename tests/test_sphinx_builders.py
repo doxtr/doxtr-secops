@@ -296,9 +296,12 @@ def test_roadmap_plantuml_timeline_node(tmp_path: Path):
             doctree = app.env.get_doctree("index")
             import sphinxcontrib.plantuml as scp
             puml_nodes = list(doctree.findall(scp.plantuml))
-            assert len(puml_nodes) == 1
+            assert len(puml_nodes) == 2
+            assert "doxtr-img-light" in puml_nodes[0]["classes"]
+            assert "doxtr-img-dark" in puml_nodes[1]["classes"]
             assert "@startgantt" in puml_nodes[0]["uml"]
             assert "PI-2026-Q4" in puml_nodes[0]["uml"]
+            assert "@startgantt" in puml_nodes[1]["uml"]
         finally:
             app.cleanup()
     else:
@@ -311,7 +314,9 @@ def test_roadmap_plantuml_timeline_node(tmp_path: Path):
             doctree = app.env.get_doctree("index")
             import sphinxcontrib.plantuml as scp
             puml_nodes = list(doctree.findall(scp.plantuml))
-            assert len(puml_nodes) == 1
+            assert len(puml_nodes) == 2
+            assert "doxtr-img-light" in puml_nodes[0]["classes"]
+            assert "doxtr-img-dark" in puml_nodes[1]["classes"]
             assert "@startgantt" in puml_nodes[0]["uml"]
         finally:
             app.cleanup()
