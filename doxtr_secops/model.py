@@ -17,6 +17,66 @@ ITEM_TYPES = frozenset({
     "incident",
 })
 
+ITEM_TYPE_LABELS: Dict[str, str] = {
+    "cve": "CVE",
+    "advisory": "Security Advisory",
+    "bug_bounty": "Bug Bounty",
+    "risk": "Risk",
+    "incident": "Incident",
+}
+
+ITEM_TYPE_ALIASES: Dict[str, str] = {
+    "cve": "cve",
+    "advisory": "advisory",
+    "secadv": "advisory",
+    "security_advisory": "advisory",
+    "security-advisory": "advisory",
+    "sa": "advisory",
+    "bug_bounty": "bug_bounty",
+    "bug-bounty": "bug_bounty",
+    "bugbounty": "bug_bounty",
+    "bounty": "bug_bounty",
+    "risk": "risk",
+    "incident": "incident",
+    "inc": "incident",
+}
+
+CATEGORY_ORDER: Tuple[str, ...] = (
+    "Incident",
+    "CVE (KEV)",
+    "Security Advisory (KEV)",
+    "Bug Bounty (KEV)",
+    "CVE",
+    "Security Advisory",
+    "Bug Bounty",
+    "Risk",
+)
+
+
+def resolve_item_type(raw: Optional[str]) -> str:
+    """Resolve user/spreadsheet item type aliases (e.g. ``secadv`` -> ``advisory``)."""
+    clean = (raw or "").strip().lower()
+    if not clean:
+        return ""
+    return ITEM_TYPE_ALIASES.get(clean, clean)
+
+
+def item_type_label(item_type: Optional[str]) -> str:
+    """Return human-readable label for a canonical item type."""
+    canon = resolve_item_type(item_type)
+    if not canon:
+        return "Unknown"
+    return ITEM_TYPE_LABELS.get(canon, canon.upper())
+
+
+def finding_category_label(item: "ItemRecord") -> str:
+    """Return combined ``Type + KEV`` category label (e.g. ``CVE (KEV)``, ``Risk``)."""
+    canon = resolve_item_type(item.item_type)
+    base = item_type_label(canon)
+    if item.kev and canon != "incident":
+        return f"{base} (KEV)"
+    return base
+
 SEVERITIES: Tuple[str, ...] = ("critical", "high", "medium", "low")
 SEVERITY_RANK: Dict[str, int] = {
     "critical": 4,
@@ -334,6 +394,48 @@ class TargetHealth:
     overdue_count: int = 0
     kev_open_count: int = 0
     posture_summary: str = "Clean"
+
+
+@dataclass
+class ActiveFinding:
+    """Aggregated active-work dashboard roll-up for a single finding (CVE/Risk/Advisory/etc.)."""
+
+    item: ItemRecord
+    category: str
+    type_label: str
+    total_targets: int = 0
+    open_count: int = 0
+    in_progress_count: int = 0
+    unpatched_count: int = 0
+    closed_count: int = 0
+    overdue_count: int = 0
+    implied_count: int = 0
+    internet_open_count: int = 0
+    bridge_open_count: int = 0
+    max_score: int = 0
+    max_priority: str = "defer"
+    max_priority_label: str = "defer (P3)"
+    max_priority_rank: int = 1
+    open_teams: Tuple[str, ...] = ()
+    open_arts: Tuple[str, ...] = ()
+    open_value_streams: Tuple[str, ...] = ()
+    open_targets: Tuple[str, ...] = ()
+    planned_pis: Tuple[str, ...] = ()
+    planned_sprints: Tuple[str, ...] = ()
+    planned_summary: str = ""
+    earliest_due: Optional[datetime.date] = None
+    max_open_age_days: Optional[int] = None
+    work_state: str = "unpatched"
+
+    @property
+    def closed_ratio(self) -> float:
+        """Return closed fraction across affected targets in ``[0.0, 1.0]``."""
+        return (self.closed_count / self.total_targets) if self.total_targets else 0.0
+
+    @property
+    def is_active_incident(self) -> bool:
+        """Return ``True`` when the finding is an incident with remaining open targets."""
+        return resolve_item_type(self.item.item_type) == "incident" and self.open_count > 0
 
 
 @dataclass

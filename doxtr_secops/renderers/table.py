@@ -8,7 +8,7 @@ from docutils import nodes
 
 from ..engine import compute_top_actions_per_team, group_exposures
 from ..links import SecopsLinkResolver
-from ..model import ResolvedExposure, SEVERITY_RANK
+from ..model import SEVERITY_RANK, ResolvedExposure, finding_category_label, item_type_label
 from ..theme_adapter import (
     exposure_to_tone,
     priority_to_tone,
@@ -40,6 +40,11 @@ _COLUMN_ALIASES: Dict[str, str] = {
     "title": "Title",
     "type": "Type",
     "item_type": "Type",
+    "category": "Category",
+    "type-kev": "Category",
+    "type_kev": "Category",
+    "cve-kev": "Category",
+    "cve_kev": "Category",
     "severity": "Severity",
     "sev": "Severity",
     "priority": "Priority",
@@ -267,7 +272,12 @@ def _render_cell_for_column(
     if col == "Priority Drivers":
         return _make_text_entry(", ".join(exp.priority_reasons) if exp.priority_reasons else "-")
     if col == "Type":
-        return _make_text_entry(exp.item.item_type)
+        return _make_text_entry(item_type_label(exp.item.item_type))
+    if col == "Category":
+        return _make_text_entry(
+            finding_category_label(exp.item),
+            extra_classes=["doxtr-tone-danger"] if exp.item.kev else [],
+        )
     if col == "Severity":
         tone = severity_to_tone(exp.item.severity)
         return _make_text_entry(
@@ -419,10 +429,14 @@ def _exposure_row_facets(exp: ResolvedExposure) -> Dict[str, str]:
         "team": exp.target.team,
         "target": exp.target.target_name or exp.target.target_id,
         "priority": exp.priority_label or exp.priority,
+        "severity": exp.item.severity.upper() if exp.item.severity else "",
         "state": exp.state_bucket,
+        "status": exp.status,
         "pi": exp.planned_pi,
         "sprint": exp.planned_sprint,
         "type": exp.item.item_type,
+        "category": finding_category_label(exp.item),
+        "kev": "KEV" if exp.item.kev else "Non-KEV",
     }
 
 

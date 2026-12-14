@@ -24,6 +24,7 @@ from .model import (
     RemediationRecord,
     TargetRecord,
     ValidationIssue,
+    resolve_item_type,
 )
 from .taxonomy import parse_exposure_spec
 from .versions import (
@@ -579,16 +580,17 @@ def _parse_items(model: TableModel, source_label: str, issues: List[ValidationIs
             for tok in re.split(r"[;,]+", vals.get("tags", ""))
             if tok.strip()
         )
+        canon_type = resolve_item_type(vals.get("item_type", ""))
         cve_ids = _parse_cve_list(item_id, vals.get("cve_ids", ""))
         # Also detect CVE references embedded in title when item_type == cve and no cve_ids column set
-        if not cve_ids and vals.get("item_type", "").lower() == "cve":
+        if not cve_ids and canon_type == "cve":
             found = [m.group(0).upper() for m in CVE_FIND_RE.finditer(vals.get("title", ""))]
             cve_ids = tuple(dict.fromkeys(found))
 
         records.append(
             ItemRecord(
                 item_id=item_id,
-                item_type=vals.get("item_type", "").lower(),
+                item_type=canon_type,
                 title=vals.get("title", "") or item_id,
                 severity=vals.get("severity", "").lower(),
                 affected_components=aff_comps,

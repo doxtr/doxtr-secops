@@ -8,6 +8,7 @@ from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
 from ..nodes import secops_filter_bar_node
+from ..renderers.findings import render_active_findings_html
 from ..renderers.health import render_app_health_html
 from ..renderers.summary import render_summary_html
 from ..renderers.timeline import render_timeline_svg
@@ -68,6 +69,25 @@ def visit_secops_app_health_epub(visitor: Any, node: nodes.Node) -> None:
         epub=True,
         use_css_vars=_should_use_css_vars(config),
         scope=node.get("scope", "default"),
+    )
+    visitor.body.append(markup)
+    raise nodes.SkipNode
+
+
+def visit_secops_active_findings_epub(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_active_findings_node`` as static XML-valid XHTML5 for EPUB."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    markup = render_active_findings_html(
+        node["findings"],
+        palette_ctx,
+        group_by=node.get("group_by", "type-kev"),
+        title=node.get("title", ""),
+        item_urls=node.get("item_urls"),
+        epub=True,
+        use_css_vars=_should_use_css_vars(config),
+        scope=node.get("scope", "default"),
+        interactive=False,
     )
     visitor.body.append(markup)
     raise nodes.SkipNode

@@ -18,6 +18,9 @@ from .builders import (
     SecopsLatexPostTransform,
     depart_secops_noop,
     register_latex_preamble,
+    visit_secops_active_findings_epub,
+    visit_secops_active_findings_html,
+    visit_secops_active_findings_latex,
     visit_secops_app_health_epub,
     visit_secops_app_health_html,
     visit_secops_app_health_latex,
@@ -31,6 +34,7 @@ from .builders import (
     visit_secops_timeline_svg_latex,
 )
 from .directives import (
+    SecopsActiveFindingsDirective,
     SecopsAppHealthDirective,
     SecopsFilterBarDirective,
     SecopsMatrixDirective,
@@ -43,16 +47,18 @@ from .directives import (
 )
 from .links import DEFAULT_CVE_URL_TEMPLATE
 from .nodes import (
+    secops_active_findings_node,
     secops_app_health_node,
     secops_filter_bar_node,
     secops_summary_node,
     secops_timeline_svg_node,
 )
+from .renderers.findings import build_active_findings_docutils_nodes
 from .renderers.health import build_app_health_docutils_nodes
 from .renderers.summary import build_summary_docutils_nodes
 from .renderers.timeline import build_timeline_docutils_nodes
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +130,20 @@ def _visit_app_health_text(visitor: Any, node: nodes.Node) -> None:
     raise nodes.SkipNode
 
 
+def _visit_active_findings_text(visitor: Any, node: nodes.Node) -> None:
+    items = node["findings"]
+    lines = [f"[{node.get('title') or 'Active Findings'} ({len(items)} items)]"]
+    for f in items:
+        lines.append(
+            f"- {f.item.item_id} [{f.category}] Score {f.max_score} ({f.work_state}): "
+            f"{f.closed_count}/{f.total_targets} closed"
+        )
+    visitor.add_text("\n".join(lines) + "\n")
+    raise nodes.SkipNode
+
+
 def _visit_noop_other(visitor: Any, node: nodes.Node) -> None:
-    _ = (build_summary_docutils_nodes, build_app_health_docutils_nodes)  # keeps symbols imported cleanly
+    _ = (build_summary_docutils_nodes, build_app_health_docutils_nodes, build_active_findings_docutils_nodes)  # keeps symbols imported cleanly
     raise nodes.SkipNode
 
 
@@ -207,6 +225,15 @@ def setup(app: Any) -> Dict[str, Any]:
         man=(visit_secops_filter_bar_noop, depart_secops_noop),
         texinfo=(visit_secops_filter_bar_noop, depart_secops_noop),
     )
+    app.add_node(
+        secops_active_findings_node,
+        html=(visit_secops_active_findings_html, depart_secops_noop),
+        latex=(visit_secops_active_findings_latex, depart_secops_noop),
+        epub=(visit_secops_active_findings_epub, depart_secops_noop),
+        text=(_visit_active_findings_text, depart_secops_noop),
+        man=(_visit_noop_other, depart_secops_noop),
+        texinfo=(_visit_noop_other, depart_secops_noop),
+    )
 
     app.add_directive("secops-view", SecopsViewDirective)
     app.add_directive("secops-table", SecopsTableDirective)
@@ -216,6 +243,7 @@ def setup(app: Any) -> Dict[str, Any]:
     app.add_directive("secops-top-actions", SecopsTopActionsDirective)
     app.add_directive("secops-app-health", SecopsAppHealthDirective)
     app.add_directive("secops-filter-bar", SecopsFilterBarDirective)
+    app.add_directive("secops-active-findings", SecopsActiveFindingsDirective)
     app.add_role("secops", secops_role)
 
     app.add_post_transform(SecopsHtmlPostTransform)

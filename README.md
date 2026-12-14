@@ -39,7 +39,7 @@ doxtr-secops tui --team Checkout
 
 # Offline validation & terminal posture roll-up
 doxtr-secops validate --strict
-doxtr-secops status --top-n 3
+doxtr-secops status --top-n 3 --group-by type-kev
 ```
 
 ## Features
@@ -48,7 +48,8 @@ doxtr-secops status --top-n 3
 - **Multi-Angle Network Exposure & Bridge Detection**: Mandatory `targets.exposure` supports multi-value zones (`internet`, `partner`, `dmz`, `intranet`, `isolated`) such as `internet;intranet` (`[BRIDGE]`) and component-scoped zones (`internet:envoy;intranet:postgres`).
 - **SSVC + P0–P3 Risk-Based Prioritization**: Computes a `0–100` `priority_score`, SSVC/P0–P3 tier (`immediate (P0)`–`defer (P3)`), and explainable `priority_reasons` incorporating severity, CVSS/EPSS/KEV, `exploit_maturity`, `exposure` + bridge, `environment`, `criticality`, `data_classification`, `auth_boundary`, `compliance`, **Active Incident (+15)**, **SLA Breach (+10)**, `compensating_control`, and `reachability`.
 - **Offline-First Sphinx Directives & Inline Role**:
-  - `.. secops-filter-bar::`: Self-contained `file://`-compatible cascading SAFe pill filter bar (`Value Stream → ART → Team → Target → Priority → State → PI/Sprint`).
+  - `.. secops-active-findings::`: Finding-centric active work dashboard showing which CVEs, Security Advisories (`secadv`), Risks, Bug Bounties, and Incidents are currently being worked on, grouped by `Type + KEV` (`type-kev`), `type`, `kev`, `priority`, `severity`, `status`, or `pi` with live client-side switching and progress bars.
+  - `.. secops-filter-bar::`: Self-contained `file://`-compatible cascading SAFe pill filter bar (`Value Stream → ART → Team → Target → Category → KEV → Priority → Severity → Work Status → State → PI/Sprint`).
   - `.. secops-app-health::`: Side-by-side Application Health Summary Strip across HTML, LaTeX/PDF (TikZ), EPUB3, and Confluence.
   - `.. secops-top-actions::`: "What Each Team Must Do First" top-N roll-up matrix ordered worst-first.
   - `.. secops-view::`, `.. secops-table::`, `.. secops-matrix::`, `.. secops-summary::`, `.. secops-timeline::`, and `:secops:` inline metrics/links.

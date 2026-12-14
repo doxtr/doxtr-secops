@@ -65,3 +65,79 @@ test("matchesFacetSelection and computeFacetOptions cascade SAFe facets and coun
   assert.deepEqual(optsPayments.team.map((o) => [o.value, o.count]), [["Checkout", 1], ["Ledger", 1]]);
   assert.deepEqual(optsPayments.state.map((o) => [o.value, o.count]), [["open", 2]]);
 });
+
+test("matchesFacetSelection and computeFacetOptions support array-valued finding facets", () => {
+  const findings = [
+    {
+      idx: 0,
+      category: "CVE (KEV)",
+      kev: "KEV",
+      severity: "CRITICAL",
+      status: "IN PROGRESS",
+      team: ["Checkout", "Ledger"],
+      pi: ["PI-2027-Q1"],
+    },
+    {
+      idx: 1,
+      category: "Security Advisory (KEV)",
+      kev: "KEV",
+      severity: "HIGH",
+      status: "UNPATCHED",
+      team: ["Auth"],
+      pi: ["PI-2027-Q1"],
+    },
+    {
+      idx: 2,
+      category: "Risk",
+      kev: "Non-KEV",
+      severity: "MEDIUM",
+      status: "CLOSED",
+      team: ["Ledger"],
+      pi: ["PI-2026-Q4"],
+    },
+  ];
+
+  assert.equal(secops.matchesFacetSelection(findings[0], { team: ["Ledger"], category: ["CVE (KEV)"] }), true);
+  assert.equal(secops.matchesFacetSelection(findings[0], { team: ["Auth"] }), false);
+
+  const opts = secops.computeFacetOptions(findings, {}, ["category", "kev", "severity", "status", "team"]);
+  assert.deepEqual(
+    opts.category.map((o) => o.value),
+    ["CVE (KEV)", "Security Advisory (KEV)", "Risk"],
+  );
+  assert.deepEqual(opts.kev.map((o) => [o.value, o.count]), [["KEV", 2], ["Non-KEV", 1]]);
+  assert.deepEqual(opts.severity.map((o) => o.value), ["CRITICAL", "HIGH", "MEDIUM"]);
+  assert.deepEqual(opts.status.map((o) => o.value), ["IN PROGRESS", "UNPATCHED", "CLOSED"]);
+  assert.deepEqual(opts.team.map((o) => [o.value, o.count]), [["Auth", 1], ["Checkout", 1], ["Ledger", 2]]);
+});
+
+test("groupFindingRecords groups by type-kev, kev, severity, status, pi, and none", () => {
+  const records = [
+    { idx: 2, id: "RISK-1", type: "risk", is_kev: false, severity: "LOW", status: "UNPATCHED", pi: ["Unplanned"] },
+    { idx: 0, id: "CVE-1", type: "cve", type_label: "CVE", category: "CVE (KEV)", is_kev: true, kev: "KEV", severity: "CRITICAL", status: "IN PROGRESS", work_state: "in_progress", pi: ["PI-2027-Q1"] },
+    { idx: 1, id: "ADV-1", type: "secadv", is_kev: true, severity: "HIGH", status: "UNPATCHED", work_state: "unpatched", pi: ["PI-2027-Q1"] },
+    { idx: 3, id: "CVE-2", type: "cve", type_label: "CVE", category: "CVE", is_kev: false, kev: "Non-KEV", severity: "MEDIUM", status: "IN PROGRESS", work_state: "in_progress", pi: ["PI-2027-Q2"] },
+  ];
+
+  const byTypeKev = secops.groupFindingRecords(records, "type-kev");
+  assert.deepEqual(byTypeKev.map((g) => g.label), ["CVE (KEV)", "Security Advisory (KEV)", "CVE", "Risk"]);
+  assert.deepEqual(byTypeKev[0].items.map((r) => r.id), ["CVE-1"]);
+
+  const byKev = secops.groupFindingRecords(records, "kev");
+  assert.deepEqual(byKev.map((g) => g.label), ["KEV", "Non-KEV"]);
+  assert.deepEqual(byKev[0].items.map((r) => r.id), ["CVE-1", "ADV-1"]);
+
+  const bySev = secops.groupFindingRecords(records, "severity");
+  assert.deepEqual(bySev.map((g) => g.label), ["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
+
+  const byStatus = secops.groupFindingRecords(records, "status");
+  assert.deepEqual(byStatus.map((g) => g.label), ["In Progress", "Unpatched"]);
+  assert.deepEqual(byStatus[0].items.map((r) => r.id), ["CVE-1", "CVE-2"]);
+
+  const byPi = secops.groupFindingRecords(records, "pi");
+  assert.deepEqual(byPi.map((g) => g.label), ["PI-2027-Q1", "PI-2027-Q2", "Unplanned"]);
+
+  const byNone = secops.groupFindingRecords(records, "none");
+  assert.deepEqual(byNone.map((g) => g.label), ["All Active Findings"]);
+  assert.deepEqual(byNone[0].items.map((r) => r.id), ["CVE-1", "ADV-1", "RISK-1", "CVE-2"]);
+});

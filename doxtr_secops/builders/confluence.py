@@ -11,11 +11,13 @@ from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
 from ..nodes import (
+    secops_active_findings_node,
     secops_app_health_node,
     secops_filter_bar_node,
     secops_summary_node,
     secops_timeline_svg_node,
 )
+from ..renderers.findings import build_active_findings_docutils_nodes
 from ..renderers.health import build_app_health_docutils_nodes
 from ..renderers.summary import (
     _render_open_closed_svg,
@@ -270,6 +272,17 @@ class SecopsConfluencePostTransform(SphinxPostTransform):
                 title=health_node.get("title", ""),
             )
             health_node.replace_self(replacement)
+
+        for af_node in list(self.document.findall(secops_active_findings_node)):
+            replacement = build_active_findings_docutils_nodes(
+                af_node["findings"],
+                group_by=af_node.get("group_by", "type-kev"),
+                title=af_node.get("title", ""),
+                item_urls=af_node.get("item_urls"),
+            )
+            for rep_n in replacement:
+                _downgrade_xlink_nodes(rep_n)
+            af_node.replace_self(replacement)
 
         for fbar_node in list(self.document.findall(secops_filter_bar_node)):
             if fbar_node.parent is not None:

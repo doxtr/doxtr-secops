@@ -8,11 +8,13 @@ from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
 from ..nodes import (
+    secops_active_findings_node,
     secops_app_health_node,
     secops_filter_bar_node,
     secops_summary_node,
     secops_timeline_svg_node,
 )
+from ..renderers.findings import build_active_findings_docutils_nodes, render_active_findings_latex
 from ..renderers.health import build_app_health_docutils_nodes, render_app_health_latex
 from ..renderers.summary import (
     build_summary_breakdown_table_node,
@@ -131,6 +133,20 @@ def visit_secops_app_health_latex(visitor: Any, node: nodes.Node) -> None:
     raise nodes.SkipNode
 
 
+def visit_secops_active_findings_latex(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_active_findings_node`` fallback TikZ KPIs in LaTeX/PDF."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    latex = render_active_findings_latex(
+        node["findings"],
+        palette_ctx,
+        group_by=node.get("group_by", "type-kev"),
+        title=node.get("title", ""),
+    )
+    visitor.body.append("\n" + latex + "\n")
+    raise nodes.SkipNode
+
+
 def _is_in_thead(node: nodes.Node) -> bool:
     """Return True when *node* is inside a table header (``nodes.thead``)."""
     parent = getattr(node, "parent", None)
@@ -179,6 +195,21 @@ class SecopsLatexPostTransform(SphinxPostTransform):
                 title=health_node.get("title", ""),
             )
             health_node.replace_self([nodes.raw("", health_latex, format="latex")])
+
+        for af_node in list(self.document.findall(secops_active_findings_node)):
+            af_latex = render_active_findings_latex(
+                af_node["findings"],
+                palette_ctx,
+                group_by=af_node.get("group_by", "type-kev"),
+                title=af_node.get("title", ""),
+            )
+            af_tables = build_active_findings_docutils_nodes(
+                af_node["findings"],
+                group_by=af_node.get("group_by", "type-kev"),
+                title="",
+                item_urls=af_node.get("item_urls"),
+            )
+            af_node.replace_self([nodes.raw("", af_latex, format="latex"), *af_tables])
 
         for fbar_node in list(self.document.findall(secops_filter_bar_node)):
             if fbar_node.parent is not None:

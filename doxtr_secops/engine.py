@@ -15,6 +15,7 @@ from doxtr_data_core.query import QueryError, evaluate_query, safe_match
 from .loader import LoadedTables
 from .model import (
     ALL_STATUSES,
+    CATEGORY_ORDER,
     CLOSED_STATUSES,
     CVE_ID_RE,
     ITEM_TYPES,
@@ -22,6 +23,7 @@ from .model import (
     REMEDIATION_TYPES,
     SEVERITIES,
     SEVERITY_RANK,
+    ActiveFinding,
     GroupMetrics,
     ItemRecord,
     RemediationRecord,
@@ -31,6 +33,9 @@ from .model import (
     TargetHealth,
     TargetRecord,
     ValidationIssue,
+    finding_category_label,
+    item_type_label,
+    resolve_item_type,
 )
 from .periods import resolve_planned_window
 from .scoring import compute_priority, resolve_effective_exposure
@@ -1151,7 +1156,7 @@ def filter_exposures(
 
     out: List[ResolvedExposure] = []
     for exp in exposures:
-        if f_type and not _matches_token_filter([exp.item.item_type], f_type):
+        if f_type and not _matches_alias_filter([exp.item.item_type], f_type, resolve_item_type):
             continue
         if f_state:
             # Matches either bucket ('open'/'closed') OR explicit remediation status
@@ -1403,8 +1408,14 @@ def group_label_for(exp: ResolvedExposure, group_by: str) -> str:
         return "Unplanned" if exp.state_bucket == "open" else "Closed (No PI)"
     if gb in ("env", "environment"):
         return exp.environment_label or exp.target.environment or "Unspecified"
+    if gb in ("type-kev", "type_kev", "cve-kev", "cve_kev", "category"):
+        return finding_category_label(exp.item)
+    if gb == "kev":
+        return "KEV" if exp.item.kev else "Non-KEV"
+    if gb == "status":
+        return exp.status or "unknown"
     if gb in ("type", "item_type"):
-        return exp.item.item_type or "unknown"
+        return item_type_label(exp.item.item_type)
     return "All Findings"
 
 
@@ -1470,6 +1481,30 @@ def group_exposures(
                 kv[0].lower(),
             ),
         )
+
+    if gb in ("type-kev", "type_kev", "cve-kev", "cve_kev", "category"):
+        cat_order = {lbl: idx for idx, lbl in enumerate(CATEGORY_ORDER)}
+        return sorted(buckets.items(), key=lambda kv: (cat_order.get(kv[0], 99), kv[0].lower()))
+
+    if gb in ("type", "item_type"):
+        type_order = {"Incident": 0, "CVE": 1, "Security Advisory": 2, "Bug Bounty": 3, "Risk": 4}
+        return sorted(buckets.items(), key=lambda kv: (type_order.get(kv[0], 99), kv[0].lower()))
+
+    if gb == "kev":
+        kev_order = {"KEV": 0, "Non-KEV": 1}
+        return sorted(buckets.items(), key=lambda kv: (kev_order.get(kv[0], 9), kv[0]))
+
+    if gb == "status":
+        st_order = {
+            "in_progress": 0,
+            "unpatched": 1,
+            "patched": 2,
+            "upgraded": 3,
+            "mitigated": 4,
+            "accepted": 5,
+            "not_applicable": 6,
+        }
+        return sorted(buckets.items(), key=lambda kv: (st_order.get(kv[0], 99), kv[0].lower()))
 
     return [(k, buckets[k]) for k in sorted(buckets, key=lambda x: (x.startswith("Un"), x.lower()))]
 
@@ -1700,3 +1735,223 @@ def compute_target_health(
         )
     )
     return health_list
+
+
+def compute_active_findings(
+    exposures: Sequence[ResolvedExposure],
+    *,
+    state_filter: Optional[str] = None,
+    taxonomy: Optional[TaxonomyConfig] = None,
+) -> List[ActiveFinding]:
+    """Aggregate exposure rows into per-finding work items for the Active Findings dashboard."""
+    tax = taxonomy or TaxonomyConfig.default()
+    by_item: Dict[str, List[ResolvedExposure]] = {}
+    for exp in exposures:
+        by_item.setdefault(exp.item.item_id, []).append(exp)
+
+    if state_filter is None or not str(state_filter).strip():
+        state_tokens = {"open"}
+    else:
+        state_tokens = {
+            tok.strip().lower()
+            for tok in re.split(r"[,;]+", str(state_filter))
+            if tok.strip()
+        }
+
+    findings: List[ActiveFinding] = []
+    for _iid, grp in by_item.items():
+        item = grp[0].item
+        open_exps = [e for e in grp if e.state_bucket == "open"]
+        closed_cnt = len(grp) - len(open_exps)
+        in_prog_cnt = sum(1 for e in open_exps if e.status == "in_progress")
+        unpatched_cnt = len(open_exps) - in_prog_cnt
+        overdue_cnt = sum(1 for e in open_exps if e.is_overdue)
+        implied_cnt = sum(1 for e in open_exps if e.is_implied)
+        internet_cnt = sum(1 for e in open_exps if e.is_internet_facing)
+        bridge_cnt = sum(1 for e in open_exps if e.is_network_bridge)
+
+        if state_tokens and "all" not in state_tokens and "*" not in state_tokens:
+            keep = (
+                ("open" in state_tokens and len(open_exps) > 0)
+                or ("closed" in state_tokens and len(open_exps) == 0 and closed_cnt > 0)
+                or ("in_progress" in state_tokens and in_prog_cnt > 0)
+                or ("unpatched" in state_tokens and unpatched_cnt > 0)
+            )
+            if not keep:
+                continue
+
+        if open_exps:
+            worst = max(open_exps, key=lambda e: (e.priority_score, e.priority_rank))
+            max_score = worst.priority_score
+            max_prio = worst.priority
+            max_prio_lbl = worst.priority_label or worst.priority
+            max_prio_rank = worst.priority_rank
+        else:
+            max_score = 0
+            max_prio = "defer"
+            max_prio_lbl = tax.priority.label_for("defer")
+            max_prio_rank = 1
+
+        open_teams = tuple(sorted({e.target.team for e in open_exps if e.target.team}))
+        open_arts = tuple(sorted({e.target.art for e in open_exps if e.target.art}))
+        open_vs = tuple(sorted({e.target.value_stream for e in open_exps if e.target.value_stream}))
+        open_targets = tuple(
+            sorted(
+                {
+                    (e.target.target_name or e.target.target_id)
+                    for e in open_exps
+                    if (e.target.target_name or e.target.target_id)
+                }
+            )
+        )
+        planned_pis = tuple(sorted({e.planned_pi for e in open_exps if e.planned_pi}))
+        planned_sprints = tuple(sorted({e.planned_sprint for e in open_exps if e.planned_sprint}))
+
+        slots: List[str] = []
+        seen_slots = set()
+        for e in open_exps:
+            if e.planned_pi and e.planned_sprint:
+                lbl = f"{e.planned_pi} / {e.planned_sprint}"
+            elif e.planned_pi:
+                lbl = e.planned_pi
+            elif e.planned_sprint:
+                lbl = e.planned_sprint
+            elif e.planned_date is not None:
+                lbl = e.planned_date.isoformat()
+            else:
+                lbl = ""
+            if lbl and lbl not in seen_slots:
+                seen_slots.add(lbl)
+                slots.append(lbl)
+        if slots:
+            planned_summary = ", ".join(slots[:3])
+            if len(slots) > 3:
+                planned_summary += f" (+{len(slots) - 3})"
+        else:
+            planned_summary = "Unplanned" if open_exps else "-"
+
+        due_dates: List[datetime.date] = []
+        if item.due_date is not None:
+            due_dates.append(item.due_date)
+        for e in open_exps:
+            if e.planned_window is not None:
+                due_dates.append(e.planned_window[1])
+        earliest_due = min(due_dates) if due_dates else None
+
+        open_ages = [e.open_age_days for e in open_exps if e.open_age_days is not None]
+        max_open_age = max(open_ages) if open_ages else None
+        work_state = "in_progress" if in_prog_cnt > 0 else ("unpatched" if open_exps else "closed")
+
+        findings.append(
+            ActiveFinding(
+                item=item,
+                category=finding_category_label(item),
+                type_label=item_type_label(item.item_type),
+                total_targets=len(grp),
+                open_count=len(open_exps),
+                in_progress_count=in_prog_cnt,
+                unpatched_count=unpatched_cnt,
+                closed_count=closed_cnt,
+                overdue_count=overdue_cnt,
+                implied_count=implied_cnt,
+                internet_open_count=internet_cnt,
+                bridge_open_count=bridge_cnt,
+                max_score=max_score,
+                max_priority=max_prio,
+                max_priority_label=max_prio_lbl,
+                max_priority_rank=max_prio_rank,
+                open_teams=open_teams,
+                open_arts=open_arts,
+                open_value_streams=open_vs,
+                open_targets=open_targets,
+                planned_pis=planned_pis,
+                planned_sprints=planned_sprints,
+                planned_summary=planned_summary,
+                earliest_due=earliest_due,
+                max_open_age_days=max_open_age,
+                work_state=work_state,
+            )
+        )
+
+    findings.sort(
+        key=lambda f: (
+            -int(f.is_active_incident),
+            -int(f.item.kev),
+            -f.max_score,
+            -f.overdue_count,
+            -f.in_progress_count,
+            -f.open_count,
+            -SEVERITY_RANK.get(f.item.severity, 0),
+            f.item.item_id,
+        )
+    )
+    return findings
+
+
+def finding_group_label(finding: ActiveFinding, group_by: str) -> str:
+    """Return grouping label for an :class:`ActiveFinding`."""
+    gb = (group_by or "type-kev").strip().lower()
+    if gb in ("type-kev", "type_kev", "cve-kev", "cve_kev", "category"):
+        return finding.category
+    if gb in ("type", "item_type"):
+        return finding.type_label
+    if gb == "kev":
+        return "KEV" if finding.item.kev else "Non-KEV"
+    if gb in ("priority", "prio", "ssvc"):
+        return finding.max_priority_label or finding.max_priority or "Unspecified"
+    if gb == "severity":
+        return finding.item.severity.upper() if finding.item.severity else "UNKNOWN"
+    if gb in ("status", "work-state", "work_state", "workstatus"):
+        return {"in_progress": "In Progress", "unpatched": "Unpatched", "closed": "Closed"}.get(
+            finding.work_state,
+            finding.work_state,
+        )
+    if gb == "pi":
+        if finding.planned_pis:
+            return finding.planned_pis[0]
+        return "Closed (No PI)" if finding.open_count == 0 else "Unplanned"
+    if gb == "team":
+        return finding.open_teams[0] if finding.open_teams else (finding.item.owner_team or "Unassigned")
+    if gb == "art":
+        return finding.open_arts[0] if finding.open_arts else "Unassigned"
+    if gb in ("value_stream", "value-stream", "vs"):
+        return finding.open_value_streams[0] if finding.open_value_streams else "Unassigned"
+    return "All Active Findings"
+
+
+def group_active_findings(
+    findings: Sequence[ActiveFinding],
+    group_by: str = "type-kev",
+) -> List[Tuple[str, List[ActiveFinding]]]:
+    """Group :class:`ActiveFinding` items into deterministically ordered buckets."""
+    gb = (group_by or "type-kev").strip().lower()
+    if gb in ("", "none"):
+        return [("All Active Findings", list(findings))]
+
+    buckets: Dict[str, List[ActiveFinding]] = {}
+    for f in findings:
+        lbl = finding_group_label(f, gb)
+        buckets.setdefault(lbl, []).append(f)
+
+    if gb in ("type-kev", "type_kev", "cve-kev", "cve_kev", "category"):
+        cat_order = {lbl: idx for idx, lbl in enumerate(CATEGORY_ORDER)}
+        return sorted(buckets.items(), key=lambda kv: (cat_order.get(kv[0], 99), kv[0].lower()))
+    if gb in ("type", "item_type"):
+        type_order = {"Incident": 0, "CVE": 1, "Security Advisory": 2, "Bug Bounty": 3, "Risk": 4}
+        return sorted(buckets.items(), key=lambda kv: (type_order.get(kv[0], 99), kv[0].lower()))
+    if gb == "kev":
+        kev_order = {"KEV": 0, "Non-KEV": 1}
+        return sorted(buckets.items(), key=lambda kv: (kev_order.get(kv[0], 9), kv[0]))
+    if gb in ("priority", "prio", "ssvc"):
+        return sorted(
+            buckets.items(),
+            key=lambda kv: (-max(x.max_priority_rank for x in kv[1]), -max(x.max_score for x in kv[1]), kv[0].lower()),
+        )
+    if gb == "severity":
+        ordered = [s.upper() for s in SEVERITIES if s.upper() in buckets]
+        extra = [k for k in sorted(buckets) if k not in ordered]
+        return [(k, buckets[k]) for k in (*ordered, *extra)]
+    if gb in ("status", "work-state", "work_state", "workstatus"):
+        st_order = {"In Progress": 0, "Unpatched": 1, "Closed": 2}
+        return sorted(buckets.items(), key=lambda kv: (st_order.get(kv[0], 99), kv[0].lower()))
+    return [(k, buckets[k]) for k in sorted(buckets, key=lambda x: (x.startswith("Un") or x.startswith("Closed"), x.lower()))]

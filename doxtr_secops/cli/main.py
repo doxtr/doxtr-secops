@@ -24,10 +24,12 @@ from ..config import SecopsProjectConfig, load_secops_config
 from ..cve_cache import OfflineCveCache
 from ..engine import (
     build_dataset,
+    compute_active_findings,
     compute_summary_metrics,
     compute_target_health,
     compute_top_actions_per_team,
     filter_exposures,
+    group_active_findings,
 )
 from ..loader import load_secops_tables
 from ..model import SecopsDataset
@@ -514,6 +516,7 @@ def cmd_validate(
 @click.option("--art", "art_opt", default=None, help="Filter by ART.")
 @click.option("--team", "team_opt", default=None, help="Filter by Team.")
 @click.option("--top-n", default=3, show_default=True, type=int, help="Top-N open items per team.")
+@click.option("--group-by", "group_by_opt", default="type-kev", show_default=True, help="Group active findings by (type-kev, type, kev, priority, severity, status, pi, none).")
 @click.option("--today", "today_str", default=None, help="Override snapshot date YYYY-MM-DD.")
 def cmd_status(
     config_path: Optional[Path],
@@ -521,6 +524,7 @@ def cmd_status(
     art_opt: Optional[str],
     team_opt: Optional[str],
     top_n: int,
+    group_by_opt: str,
     today_str: Optional[str],
 ) -> None:
     """Display executive KPIs, Application Health, and Top-N team priorities."""
@@ -578,6 +582,46 @@ def cmd_status(
             for r_i, e in enumerate(items, start=1):
                 ttbl.add_row(t_name, f"#{r_i}", e.priority_label, str(e.priority_score), f"{e.item.item_id}: {e.item.title}", e.target.target_name, e.status)
         console.print(ttbl)
+
+    active_findings = compute_active_findings(exps, state_filter="open", taxonomy=ds.taxonomy)
+    if active_findings:
+        grouped_findings = group_active_findings(active_findings, group_by=group_by_opt)
+        ftbl = Table(title=f"Active Security Findings (grouped by {group_by_opt})")
+        ftbl.add_column("Group", style="cyan", no_wrap=True)
+        ftbl.add_column("Finding", style="bold")
+        ftbl.add_column("Severity")
+        ftbl.add_column("Priority / Score")
+        ftbl.add_column("Work Status")
+        ftbl.add_column("Progress")
+        ftbl.add_column("Teams")
+        ftbl.add_column("Planned / Due")
+        for grp_lbl, grp_items in grouped_findings:
+            for af in grp_items:
+                finding_lbl = (
+                    f"{af.item.item_id}: {af.item.title}"
+                    if af.item.title and af.item.title != af.item.item_id
+                    else af.item.item_id
+                )
+                work_lbl = (
+                    "IN PROGRESS"
+                    if af.work_state == "in_progress"
+                    else ("UNPATCHED" if af.work_state == "unpatched" else "CLOSED")
+                )
+                prog_lbl = f"{af.closed_count}/{af.total_targets} closed ({af.open_count} open)"
+                teams_lbl = ", ".join(af.open_teams) if af.open_teams else (af.item.owner_team or "-")
+                due_lbl = af.earliest_due.isoformat() if af.earliest_due is not None else "-"
+                plan_due_lbl = f"{af.planned_summary} / {due_lbl}"
+                ftbl.add_row(
+                    grp_lbl,
+                    finding_lbl,
+                    af.item.severity.upper(),
+                    f"{af.max_priority_label} ({af.max_score})",
+                    work_lbl,
+                    prog_lbl,
+                    teams_lbl,
+                    plan_due_lbl,
+                )
+        console.print(ftbl)
 
 
 @cli.command("tui")

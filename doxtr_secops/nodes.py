@@ -19,3 +19,7 @@ class secops_app_health_node(nodes.General, nodes.Element):
 
 class secops_filter_bar_node(nodes.General, nodes.Element):
     """Node emitting a scoped offline SAFe cascading pill filter bar in HTML builds."""
+
+
+class secops_active_findings_node(nodes.General, nodes.Element):
+    """Node carrying grouped active-finding roll-ups for HTML/EPUB/LaTeX/Confluence dashboards."""

@@ -21,6 +21,7 @@ from doxtr_data_core.query import QueryError
 from .config import SecopsProjectConfig, find_secops_config, load_secops_config
 from .engine import (
     build_dataset,
+    compute_active_findings,
     compute_summary_metrics,
     compute_target_health,
     filter_exposures,
@@ -30,6 +31,7 @@ from .links import DEFAULT_CVE_URL_TEMPLATE, SecopsLinkResolver
 from .loader import load_secops_tables
 from .model import CVE_ID_RE, SecopsDataset, ValidationIssue
 from .nodes import (
+    secops_active_findings_node,
     secops_app_health_node,
     secops_filter_bar_node,
     secops_summary_node,
@@ -42,7 +44,7 @@ from .taxonomy import TaxonomyConfig
 
 logger = logging.getLogger(__name__)
 
-_VALID_VIEWS = frozenset({"table", "matrix", "summary", "timeline", "top-actions", "app-health"})
+_VALID_VIEWS = frozenset({"table", "matrix", "summary", "timeline", "top-actions", "app-health", "active-findings"})
 _VALID_RENDERERS = frozenset({"auto", "plantuml", "svg"})
 _METRIC_ROLE_RE = re.compile(r"^metric:([a-zA-Z0-9_]+)(?:\(([^)]*)\))?$")
 
@@ -382,6 +384,8 @@ class SecopsViewDirective(Directive):
         title = self.arguments[0].strip() if self.arguments else ""
         caption = self.options.get("caption")
         view = (self.default_view or self.options.get("view") or "table").strip().lower()
+        if view in ("findings", "active"):
+            view = "active-findings"
         if view not in _VALID_VIEWS:
             raise self.error(
                 f"Invalid :view: {view!r}; expected one of {sorted(_VALID_VIEWS)}."
@@ -546,6 +550,43 @@ class SecopsViewDirective(Directive):
                 table_id=table_id,
             )
 
+        if view == "active-findings":
+            non_state_filters = dict(filters)
+            non_state_filters.pop("state", None)
+            try:
+                base_filtered = filter_exposures(
+                    dataset.exposures,
+                    non_state_filters,
+                    query_expr=self.options.get("query"),
+                    custom_functions=custom_funcs,
+                    taxonomy=dataset.taxonomy,
+                )
+            except QueryError as exc:
+                raise self.error(f"Invalid :query: expression: {exc}") from exc
+
+            findings = compute_active_findings(
+                base_filtered,
+                state_filter=filters.get("state"),
+                taxonomy=dataset.taxonomy,
+            )
+            item_urls: Dict[str, str] = {}
+            for f in findings:
+                it = f.item
+                url_info = link_resolver.resolve_url_or_xlink(it.url) if it.url else None
+                if url_info is None and (it.item_type == "cve" or (it.cve_ids and it.item_id.upper() == it.cve_ids[0])):
+                    url_info = link_resolver.resolve_cve(it.item_id)
+                if url_info is not None:
+                    item_urls[it.item_id] = url_info[0]
+
+            af_node = secops_active_findings_node()
+            af_node["findings"] = findings
+            af_node["group_by"] = (self.options.get("group-by") or "type-kev").strip().lower()
+            af_node["title"] = title or caption or ""
+            af_node["item_urls"] = item_urls
+            af_node["scope"] = scope
+            af_node["interactive"] = interactive
+            return [af_node]
+
         if view == "summary":
             metrics = compute_summary_metrics(
                 exposures,
@@ -632,6 +673,12 @@ class SecopsAppHealthDirective(SecopsViewDirective):
     """Shorthand ``.. secops-app-health::`` directive."""
 
     default_view = "app-health"
+
+
+class SecopsActiveFindingsDirective(SecopsViewDirective):
+    """Shorthand ``.. secops-active-findings::`` directive."""
+
+    default_view = "active-findings"
 
 
 class SecopsFilterBarDirective(Directive):

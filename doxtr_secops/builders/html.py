@@ -9,6 +9,7 @@ from typing import Any, Dict
 from docutils import nodes
 from sphinx.transforms.post_transforms import SphinxPostTransform
 
+from ..renderers.findings import render_active_findings_html
 from ..renderers.health import render_app_health_html
 from ..renderers.summary import render_summary_html
 from ..renderers.timeline import render_timeline_svg
@@ -58,6 +59,24 @@ def visit_secops_app_health_html(visitor: Any, node: nodes.Node) -> None:
         title=node.get("title", ""),
         epub=False,
         scope=node.get("scope", "default"),
+    )
+    visitor.body.append(markup)
+    raise nodes.SkipNode
+
+
+def visit_secops_active_findings_html(visitor: Any, node: nodes.Node) -> None:
+    """Render ``secops_active_findings_node`` as interactive/offline dashboard HTML."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
+    markup = render_active_findings_html(
+        node["findings"],
+        palette_ctx,
+        group_by=node.get("group_by", "type-kev"),
+        title=node.get("title", ""),
+        item_urls=node.get("item_urls"),
+        epub=False,
+        scope=node.get("scope", "default"),
+        interactive=node.get("interactive", True),
     )
     visitor.body.append(markup)
     raise nodes.SkipNode
