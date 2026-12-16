@@ -351,6 +351,69 @@ def build_roadmap_puml_nodes(
     return diagram_nodes
 
 
+def _prepare_timeline_data(
+    exposures: Sequence[ResolvedExposure],
+    *,
+    group_by: str = "team",
+    period_entries: Sequence[Tuple[str, datetime.date, datetime.date, str]] = (),
+    show_calendar_bands: bool = True,
+    today: Optional[datetime.date] = None,
+    taxonomy: Any = None,
+) -> Dict[str, Any]:
+    """Build grouped timeline bars, deduplicated calendar bands, and date bounds."""
+    eff_today = today or datetime.date.today()
+    min_d = eff_today
+    max_d = eff_today
+    bar_rows: List[Tuple[str, ResolvedExposure, datetime.date, datetime.date, str]] = []
+
+    grouped = group_exposures(
+        exposures,
+        group_by=group_by if group_by != "none" else "team",
+        taxonomy=taxonomy,
+    )
+    for sec_name, group_items in grouped:
+        for exp in group_items:
+            s_d, e_d, c_expr = _exposure_to_dates(exp, eff_today)
+            min_d = min(min_d, s_d)
+            max_d = max(max_d, e_d)
+            if exp.item.due_date is not None:
+                min_d = min(min_d, exp.item.due_date)
+                max_d = max(max_d, exp.item.due_date)
+            bar_rows.append((sec_name, exp, s_d, e_d, c_expr))
+
+    seen_bands: set[Tuple[str, datetime.date, datetime.date]] = set()
+    relevant_bands: List[Tuple[str, datetime.date, datetime.date, str]] = []
+    for n, s, e, sec in period_entries:
+        if e >= min_d - datetime.timedelta(days=14) and s <= max_d + datetime.timedelta(days=14):
+            bkey = (n, s, e)
+            if bkey in seen_bands:
+                continue
+            seen_bands.add(bkey)
+            relevant_bands.append((n, s, e, sec))
+
+    if show_calendar_bands:
+        for _n, s, e, _sec in relevant_bands:
+            min_d = min(min_d, s)
+            max_d = max(max_d, e)
+
+    display_lines: List[Tuple[str, Any]] = []
+    cur_sec = None
+    for sec_name, exp, s_d, e_d, c_expr in bar_rows:
+        if sec_name != cur_sec:
+            cur_sec = sec_name
+            display_lines.append(("section", sec_name))
+        display_lines.append(("bar", (exp, s_d, e_d, c_expr)))
+
+    return {
+        "today": eff_today,
+        "min_d": min_d,
+        "max_d": max_d,
+        "total_span": max(1, (max_d - min_d).days),
+        "relevant_bands": relevant_bands,
+        "display_lines": display_lines,
+    }
+
+
 def render_timeline_svg(
     exposures: Sequence[ResolvedExposure],
     *,
@@ -389,41 +452,32 @@ def render_timeline_svg(
             "No security findings matched the selected filters.</div>"
         )
 
-    bar_rows: List[Tuple[str, ResolvedExposure, datetime.date, datetime.date, str]] = []
-    min_d = eff_today
-    max_d = eff_today
-
-    grouped = group_exposures(
+    prep = _prepare_timeline_data(
         exposures,
-        group_by=group_by if group_by != "none" else "team",
+        group_by=group_by,
+        period_entries=period_entries,
+        show_calendar_bands=show_calendar_bands,
+        today=eff_today,
         taxonomy=taxonomy,
     )
-    for sec_name, group_items in grouped:
-        for exp in group_items:
-            s_d, e_d, c_expr = _exposure_to_dates(exp, eff_today)
-            min_d = min(min_d, s_d)
-            max_d = max(max_d, e_d)
-            if exp.item.due_date:
-                min_d = min(min_d, exp.item.due_date)
-                max_d = max(max_d, exp.item.due_date)
-            color_map = {
-                "dd:success": c_success,
-                "dd:warning": c_warning,
-                "dd:danger": c_danger,
-                "dd:info": c_info,
-                "dd:secondary": c_muted,
-            }
-            bar_rows.append((sec_name, exp, s_d, e_d, color_map.get(c_expr, c_primary)))
-
-    relevant_bands = [
-        (n, s, e, sec)
-        for n, s, e, sec in period_entries
-        if e >= min_d - datetime.timedelta(days=14) and s <= max_d + datetime.timedelta(days=14)
-    ]
-    if show_calendar_bands:
-        for _n, s, e, _sec in relevant_bands:
-            min_d = min(min_d, s)
-            max_d = max(max_d, e)
+    min_d = prep["min_d"]
+    max_d = prep["max_d"]
+    total_span = prep["total_span"]
+    relevant_bands = prep["relevant_bands"]
+    color_map = {
+        "dd:success": c_success,
+        "dd:warning": c_warning,
+        "dd:danger": c_danger,
+        "dd:info": c_info,
+        "dd:secondary": c_muted,
+    }
+    display_lines: List[Tuple[str, Any]] = []
+    for kind, payload in prep["display_lines"]:
+        if kind == "section":
+            display_lines.append((kind, payload))
+        else:
+            exp, s_d, e_d, c_expr = payload
+            display_lines.append((kind, (exp, s_d, e_d, color_map.get(c_expr, c_primary))))
 
     pad_left = 240
     pad_right = 30
@@ -431,19 +485,9 @@ def render_timeline_svg(
     width = pad_left + chart_w + pad_right
     header_h = 54
     row_h = 26
-    total_span = max(1, (max_d - min_d).days)
 
     def _x_for(d: datetime.date) -> float:
         return pad_left + ((d - min_d).days / total_span) * chart_w
-
-    # Build ordered list with group headers
-    display_lines: List[Tuple[str, Any]] = []
-    cur_sec = None
-    for sec_name, exp, s_d, e_d, col in bar_rows:
-        if sec_name != cur_sec:
-            cur_sec = sec_name
-            display_lines.append(("section", sec_name))
-        display_lines.append(("bar", (exp, s_d, e_d, col)))
 
     height = header_h + len(display_lines) * row_h + 24
 
@@ -561,47 +605,288 @@ def render_timeline_svg(
     return "\n".join(svg)
 
 
+def _chunk_timeline_lines(
+    display_lines: Sequence[Tuple[str, Any]],
+    *,
+    max_rows: int = 28,
+) -> List[List[Tuple[str, Any]]]:
+    """Split timeline rows into page-safe chunks without leaving dangling section headers."""
+    if not display_lines:
+        return []
+    chunks: List[List[Tuple[str, Any]]] = []
+    idx = 0
+    total = len(display_lines)
+    while idx < total:
+        end = min(total, idx + max_rows)
+        if end < total and display_lines[end - 1][0] == "section" and (end - idx) > 1:
+            end -= 1
+        chunks.append(list(display_lines[idx:end]))
+        idx = end
+    return chunks
+
+
 def render_timeline_latex(
     exposures: Sequence[ResolvedExposure],
     *,
     group_by: str = "team",
     title: str = "Security Remediation Timeline",
+    period_entries: Sequence[Tuple[str, datetime.date, datetime.date, str]] = (),
+    show_calendar_bands: bool = True,
+    palette_ctx: Optional[Dict[str, Any]] = None,
+    today: Optional[datetime.date] = None,
     taxonomy: Any = None,
 ) -> str:
-    """Render a compact LaTeX schedule table fallback when PlantUML is unavailable."""
+    """Render a responsive native vector TikZ remediation timeline for LaTeX/PDF."""
     from .summary import _latex_escape
 
-    lines: List[str] = ["\\begin{quote}"]
-    if title:
-        lines.append(f"\\textbf{{{_latex_escape(title)}}}\\\\[4pt]")
-    lines.extend([
-        r"\begin{tabular}{lllll}",
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Group} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Finding @ Target} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Raised} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Resolved / Planned} & "
-        r"\doxtrSecopsCellColor{ddSecopsSummaryBg}\textbf{Status} \\",
-    ])
-    for sec_name, grp in group_exposures(
+    _ = palette_ctx  # Colors bind dynamically to preamble \definecolor macros (light/dark safe).
+    clean_title = (title or "Security Remediation Timeline").strip()
+
+    if not exposures:
+        empty_lines: List[str] = [
+            r"\par\vspace{5pt}\noindent\begin{tikzpicture}[x=1pt, y=1pt]",
+            r"  \pgfmathsetmacro{\secopsW}{\linewidth - 0.8}",
+            r"  \draw[rounded corners=4pt, fill=ddSecopsSurface, draw=ddSecopsBorder, line width=0.6pt] "
+            r"(0, 0) rectangle (\secopsW, 42.0);",
+            r"  \node[anchor=west, inner sep=0pt] at (8, 29.0) "
+            rf"{{\sffamily\bfseries\fontsize{{8.0}}{{9.4}}\selectfont\color{{ddSecopsText}}{_latex_escape(clean_title)}}};",
+            r"  \node[anchor=west, inner sep=0pt] at (8, 13.0) "
+            r"{\sffamily\fontsize{6.4}{7.6}\selectfont\color{ddSecopsMuted}"
+            r"No security findings matched the selected filters.};",
+            r"\end{tikzpicture}\par\vspace{6pt}",
+        ]
+        return "\n".join(empty_lines)
+
+    prep = _prepare_timeline_data(
         exposures,
-        group_by=group_by if group_by != "none" else "team",
+        group_by=group_by,
+        period_entries=period_entries,
+        show_calendar_bands=show_calendar_bands,
+        today=today,
         taxonomy=taxonomy,
-    ):
-        for exp in grp:
-            target_win = (
-                exp.resolved_at.isoformat()
-                if exp.resolved_at is not None
-                else (exp.planned_label or (exp.item.due_date.isoformat() if exp.item.due_date else "Unplanned"))
+    )
+    eff_today: datetime.date = prep["today"]
+    min_d: datetime.date = prep["min_d"]
+    max_d: datetime.date = prep["max_d"]
+    total_span: int = prep["total_span"]
+    relevant_bands: List[Tuple[str, datetime.date, datetime.date, str]] = prep["relevant_bands"]
+    display_lines: List[Tuple[str, Any]] = prep["display_lines"]
+
+    def _frac(d: datetime.date) -> float:
+        return max(0.0, min(1.0, (d - min_d).days / total_span))
+
+    tikz_color_map = {
+        "dd:success": "ddSecopsSuccess",
+        "dd:info": "ddSecopsInfo",
+        "dd:warning": "ddSecopsWarning",
+        "dd:danger": "ddSecopsDanger",
+        "dd:secondary": "ddSecopsMuted",
+    }
+
+    chunks = _chunk_timeline_lines(display_lines, max_rows=28)
+    blocks: List[str] = []
+
+    header_h = 44.0
+    callout_h = 14.0
+    section_h = 13.5
+    bar_h = 15.5
+    bottom_pad = 5.0
+    legend_h = 19.0
+
+    for chunk_idx, chunk in enumerate(chunks):
+        chunk_title = clean_title if chunk_idx == 0 else f"{clean_title} (cont.)"
+        body_h = sum(section_h if kind == "section" else bar_h for kind, _p in chunk)
+        body_bottom = legend_h + bottom_pad
+        grid_bottom = legend_h
+        callout_bottom = body_bottom + body_h
+        axis_y = callout_bottom + callout_h
+        total_h = axis_y + header_h - 4.0
+
+        lines: List[str] = [
+            r"\par\vspace{5pt}\noindent\begin{tikzpicture}[x=1pt, y=1pt]",
+            r"  \pgfmathsetmacro{\secopsW}{\linewidth - 0.8}",
+            r"  \pgfmathsetmacro{\secopsLblW}{min(146, 0.34*\secopsW)}",
+            r"  \pgfmathsetmacro{\secopsChartX}{\secopsLblW + 12}",
+            r"  \pgfmathsetmacro{\secopsChartEnd}{\secopsW - 10}",
+            r"  \pgfmathsetmacro{\secopsChartW}{\secopsChartEnd - \secopsChartX}",
+            r"  \draw[rounded corners=4pt, fill=ddSecopsSurface, draw=ddSecopsBorder, line width=0.6pt] "
+            rf"(0, 0) rectangle (\secopsW, {total_h:.1f});",
+            rf"  \node[anchor=west, inner sep=0pt] at (8, {total_h - 11.5:.1f}) "
+            rf"{{\sffamily\bfseries\fontsize{{8.0}}{{9.4}}\selectfont\color{{ddSecopsText}}{_latex_escape(chunk_title)}}};",
+        ]
+
+        # Calendar background bands & collision-free top labels
+        if show_calendar_bands and relevant_bands:
+            max_band_days = max(max(1, (e - s).days) for _n, s, e, _sec in relevant_bands)
+            macro_bands = sorted(
+                (b for b in relevant_bands if max(1, (b[2] - b[1]).days) >= max_band_days * 0.5),
+                key=lambda b: (b[1], b[2], b[0]),
             )
-            lines.append(
-                f"{_latex_escape(sec_name)} & "
-                f"{_latex_escape(exp.item.item_id)} @ {_latex_escape(exp.target.target_name)} & "
-                f"{_latex_escape(exp.item.raised_at.isoformat() if exp.item.raised_at else '-')} & "
-                f"{_latex_escape(target_win)} & "
-                f"{_latex_escape(exp.status)} \\\\"
+            macro_set = {(b[0], b[1], b[2]) for b in macro_bands}
+            for m_idx, (_bn, bs, be, _bsec) in enumerate(macro_bands):
+                if m_idx % 2 != 0:
+                    continue
+                f1 = _frac(bs)
+                f2 = _frac(be)
+                if f2 <= f1:
+                    continue
+                lines.extend([
+                    rf"  \pgfmathsetmacro{{\secopsBxA}}{{\secopsChartX + {f1:.4f}*\secopsChartW}}",
+                    rf"  \pgfmathsetmacro{{\secopsBxB}}{{\secopsChartX + {f2:.4f}*\secopsChartW}}",
+                    rf"  \fill[ddSecopsTrack, fill opacity=0.55] (\secopsBxA, {grid_bottom:.1f}) rectangle (\secopsBxB, {axis_y:.1f});",
+                ])
+
+            label_bands = sorted(
+                relevant_bands,
+                key=lambda b: (-(b[2] - b[1]).days, b[1], b[0]),
             )
-    lines.extend([r"\end{tabular}", r"\end{quote}"])
-    return "\n".join(lines)
+            placed_ranges: List[Tuple[float, float]] = []
+            for bn, bs, be, _bsec in label_bands:
+                f1 = _frac(bs)
+                f2 = _frac(be)
+                if f2 <= f1:
+                    continue
+                is_macro = (bn, bs, be) in macro_set
+                dash_style = "densely dashed, opacity=0.75" if is_macro else "dotted, opacity=0.45"
+                lines.extend([
+                    rf"  \pgfmathsetmacro{{\secopsBxA}}{{\secopsChartX + {f1:.4f}*\secopsChartW}}",
+                    rf"  \draw[ddSecopsBorder, {dash_style}, line width=0.4pt] (\secopsBxA, {grid_bottom:.1f}) -- (\secopsBxA, {axis_y + 7.0:.1f});",
+                ])
+                lbl_txt = bn[:14]
+                half_w = (len(lbl_txt) * 0.014 + 0.020) * 0.5
+                mid = (f1 + f2) * 0.5
+                lo, hi = mid - half_w, mid + half_w
+                if lo >= -0.005 and hi <= 1.005 and not any(
+                    not (hi + 0.01 < p_lo or lo - 0.01 > p_hi) for p_lo, p_hi in placed_ranges
+                ):
+                    placed_ranges.append((lo, hi))
+                    lines.extend([
+                        rf"  \pgfmathsetmacro{{\secopsBmid}}{{\secopsChartX + {mid:.4f}*\secopsChartW}}",
+                        rf"  \node[anchor=mid, inner sep=0pt] at (\secopsBmid, {total_h - 24.5:.1f}) "
+                        rf"{{\sffamily\fontsize{{5.4}}{{6.4}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(lbl_txt)}}};",
+                    ])
+
+        # Axis ticks & baseline
+        lines.extend([
+            rf"  \draw[ddSecopsBorder, line width=0.5pt] (\secopsChartX, {axis_y:.1f}) -- (\secopsChartEnd, {axis_y:.1f});",
+            rf"  \node[anchor=west, inner sep=0pt] at (\secopsChartX, {axis_y + 4.5:.1f}) "
+            rf"{{\sffamily\fontsize{{5.4}}{{6.4}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(min_d.isoformat())}}};",
+            rf"  \node[anchor=east, inner sep=0pt] at (\secopsChartEnd, {axis_y + 4.5:.1f}) "
+            rf"{{\sffamily\fontsize{{5.4}}{{6.4}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(max_d.isoformat())}}};",
+        ])
+
+        # Today vertical line + dedicated callout lane
+        t_frac = _frac(eff_today)
+        t_anchor = "west" if t_frac <= 0.72 else "east"
+        t_offset = "+ 2.5" if t_frac <= 0.72 else "- 2.5"
+        lines.extend([
+            rf"  \pgfmathsetmacro{{\secopsTx}}{{\secopsChartX + {t_frac:.4f}*\secopsChartW}}",
+            rf"  \draw[ddSecopsDanger, dashed, line width=0.75pt] (\secopsTx, {grid_bottom:.1f}) -- (\secopsTx, {axis_y:.1f});",
+            rf"  \pgfmathsetmacro{{\secopsTlbl}}{{\secopsTx {t_offset}}}",
+            rf"  \node[anchor={t_anchor}, inner sep=0pt] at (\secopsTlbl, {axis_y - 7.0:.1f}) "
+            rf"{{\sffamily\bfseries\fontsize{{5.6}}{{6.6}}\selectfont\color{{ddSecopsDanger}}Today ({_latex_escape(eff_today.isoformat())})}};",
+        ])
+
+        # Rows: section headers and timeline bars
+        cur_y = callout_bottom
+        seen_section = False
+        for kind, payload in chunk:
+            if kind == "section":
+                row_center = cur_y - section_h * 0.54
+                if seen_section:
+                    lines.append(
+                        rf"  \draw[ddSecopsBorder, opacity=0.45, line width=0.3pt] (8, {cur_y - 1.0:.1f}) -- (\secopsChartEnd, {cur_y - 1.0:.1f});"
+                    )
+                seen_section = True
+                sec_lbl = str(payload)[:34]
+                lines.append(
+                    rf"  \node[anchor=west, inner sep=0pt] at (8, {row_center:.1f}) "
+                    rf"{{\sffamily\bfseries\fontsize{{6.6}}{{7.8}}\selectfont\color{{ddSecopsPrimary}}{_latex_escape(sec_lbl)}}};"
+                )
+                cur_y -= section_h
+                continue
+
+            exp, s_d, e_d, c_expr = payload
+            tikz_col = tikz_color_map.get(c_expr, "ddSecopsPrimary")
+            row_center = cur_y - bar_h * 0.5
+            row_label = f"{exp.item.item_id} ({exp.target.target_name})"
+            if len(row_label) > 28:
+                row_label = row_label[:25] + "..."
+
+            s_frac = _frac(s_d)
+            e_frac = _frac(e_d)
+            badge = (
+                f"{exp.time_to_fix_days}d"
+                if exp.state_bucket == "closed" and exp.time_to_fix_days is not None
+                else (exp.planned_sprint or exp.planned_pi or exp.status)
+            )
+            badge_str = str(badge)
+
+            lines.extend([
+                rf"  \node[anchor=west, inner sep=0pt] at (12, {row_center:.1f}) "
+                rf"{{\sffamily\fontsize{{6.0}}{{7.2}}\selectfont\color{{ddSecopsText}}{_latex_escape(row_label)}}};",
+                rf"  \pgfmathsetmacro{{\secopsBxA}}{{\secopsChartX + {s_frac:.4f}*\secopsChartW}}",
+                rf"  \pgfmathsetmacro{{\secopsBxRaw}}{{\secopsChartX + {e_frac:.4f}*\secopsChartW}}",
+                r"  \pgfmathsetmacro{\secopsBxB}{min(\secopsChartEnd, max(\secopsBxA + 4.0, \secopsBxRaw))}",
+                rf"  \fill[rounded corners=1.5pt, fill={tikz_col}] "
+                rf"(\secopsBxA, {row_center - 3.8:.1f}) rectangle (\secopsBxB, {row_center + 3.8:.1f});",
+            ])
+
+            if exp.item.raised_at is not None:
+                r_frac = _frac(exp.item.raised_at)
+                lines.extend([
+                    rf"  \pgfmathsetmacro{{\secopsRx}}{{\secopsChartX + {r_frac:.4f}*\secopsChartW}}",
+                    rf"  \fill[ddSecopsText] (\secopsRx, {row_center:.1f}) circle (1.7pt);",
+                ])
+            if exp.item.due_date is not None:
+                d_frac = _frac(exp.item.due_date)
+                lines.extend([
+                    rf"  \pgfmathsetmacro{{\secopsDx}}{{\secopsChartX + {d_frac:.4f}*\secopsChartW}}",
+                    rf"  \draw[ddSecopsDanger, line width=0.9pt] (\secopsDx, {row_center - 5.2:.1f}) -- (\secopsDx, {row_center + 5.2:.1f});",
+                ])
+
+            badge_frac = len(badge_str) * 0.0115 + 0.025
+            if e_frac + badge_frac <= 0.99:
+                lines.extend([
+                    r"  \pgfmathsetmacro{\secopsBadgeX}{\secopsBxB + 3.0}",
+                    rf"  \node[anchor=west, inner sep=0pt] at (\secopsBadgeX, {row_center:.1f}) "
+                    rf"{{\sffamily\fontsize{{5.6}}{{6.6}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(badge_str)}}};",
+                ])
+            elif s_frac >= badge_frac:
+                lines.extend([
+                    r"  \pgfmathsetmacro{\secopsBadgeX}{\secopsBxA - 3.0}",
+                    rf"  \node[anchor=east, inner sep=0pt] at (\secopsBadgeX, {row_center:.1f}) "
+                    rf"{{\sffamily\fontsize{{5.6}}{{6.6}}\selectfont\color{{ddSecopsMuted}}{_latex_escape(badge_str)}}};",
+                ])
+            else:
+                lines.extend([
+                    r"  \pgfmathsetmacro{\secopsBadgeX}{\secopsChartEnd - 3.0}",
+                    rf"  \node[anchor=east, inner sep=1.5pt, rounded corners=1.5pt, fill=ddSecopsSurface, fill opacity=0.9, text opacity=1] "
+                    rf"at (\secopsBadgeX, {row_center:.1f}) "
+                    rf"{{\sffamily\fontsize{{5.4}}{{6.4}}\selectfont\color{{ddSecopsText}}{_latex_escape(badge_str)}}};",
+                ])
+            cur_y -= bar_h
+
+        # Compact bottom legend strip
+        lines.extend([
+            rf"  \draw[ddSecopsBorder, opacity=0.6, line width=0.4pt] (8, {legend_h:.1f}) -- (\secopsChartEnd, {legend_h:.1f});",
+            "  \\fill[rounded corners=1pt, fill=ddSecopsSuccess] (8, 7.2) rectangle (13.5, 11.8);",
+            "  \\node[anchor=west, inner sep=0pt] at (16.5, 9.5) {\\sffamily\\fontsize{5.6}{6.6}\\selectfont\\color{ddSecopsMuted}Closed};",
+            "  \\fill[rounded corners=1pt, fill=ddSecopsInfo] (48, 7.2) rectangle (53.5, 11.8);",
+            "  \\node[anchor=west, inner sep=0pt] at (56.5, 9.5) {\\sffamily\\fontsize{5.6}{6.6}\\selectfont\\color{ddSecopsMuted}In Progress};",
+            "  \\fill[rounded corners=1pt, fill=ddSecopsWarning] (104, 7.2) rectangle (109.5, 11.8);",
+            "  \\node[anchor=west, inner sep=0pt] at (112.5, 9.5) {\\sffamily\\fontsize{5.6}{6.6}\\selectfont\\color{ddSecopsMuted}Unpatched};",
+            "  \\fill[rounded corners=1pt, fill=ddSecopsDanger] (156, 7.2) rectangle (161.5, 11.8);",
+            "  \\node[anchor=west, inner sep=0pt] at (164.5, 9.5) {\\sffamily\\fontsize{5.6}{6.6}\\selectfont\\color{ddSecopsMuted}Overdue};",
+            "  \\fill[ddSecopsText] (204, 9.5) circle (1.7pt);",
+            "  \\node[anchor=west, inner sep=0pt] at (208.5, 9.5) {\\sffamily\\fontsize{5.6}{6.6}\\selectfont\\color{ddSecopsMuted}Raised};",
+            "  \\draw[ddSecopsDanger, line width=0.9pt] (242, 6.0) -- (242, 13.0);",
+            "  \\node[anchor=west, inner sep=0pt] at (245.5, 9.5) {\\sffamily\\fontsize{5.6}{6.6}\\selectfont\\color{ddSecopsMuted}Due};",
+            r"\end{tikzpicture}\par\vspace{6pt}",
+        ])
+        blocks.append("\n".join(lines))
+
+    return "\n".join(blocks)
 
 
 def build_timeline_docutils_nodes(

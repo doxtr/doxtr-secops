@@ -22,10 +22,7 @@ from ..renderers.summary import (
     render_summary_dashboard_latex,
     render_summary_latex,
 )
-from ..renderers.timeline import (
-    build_timeline_docutils_nodes,
-    render_timeline_latex,
-)
+from ..renderers.timeline import render_timeline_latex
 from ..theme_adapter import hex_to_latex_rgb, resolve_palette_context
 
 _LATEX_PREAMBLE_MARKER = "%% DOXTR_SECOPS_COLORS_V1"
@@ -109,11 +106,17 @@ def visit_secops_summary_latex(visitor: Any, node: nodes.Node) -> None:
 
 
 def visit_secops_timeline_svg_latex(visitor: Any, node: nodes.Node) -> None:
-    """Render ``secops_timeline_svg_node`` fallback schedule table in LaTeX/PDF."""
+    """Render ``secops_timeline_svg_node`` as a native vector TikZ timeline in LaTeX/PDF."""
+    config = getattr(getattr(visitor, "builder", None), "config", None)
+    palette_ctx = resolve_palette_context(config)
     latex = render_timeline_latex(
         node["exposures"],
         group_by=node.get("group_by", "team"),
         title=node.get("title", "Security Remediation Timeline"),
+        period_entries=node.get("period_entries", ()),
+        show_calendar_bands=node.get("show_calendar_bands", True),
+        palette_ctx=palette_ctx,
+        today=node.get("today"),
         taxonomy=node.get("taxonomy"),
     )
     visitor.body.append("\n" + latex + "\n")
@@ -180,13 +183,17 @@ class SecopsLatexPostTransform(SphinxPostTransform):
             sum_node.replace_self(replacement)
 
         for tl_node in list(self.document.findall(secops_timeline_svg_node)):
-            replacement = build_timeline_docutils_nodes(
+            tl_latex = render_timeline_latex(
                 tl_node["exposures"],
                 group_by=tl_node.get("group_by", "team"),
                 title=tl_node.get("title", "Security Remediation Timeline"),
+                period_entries=tl_node.get("period_entries", ()),
+                show_calendar_bands=tl_node.get("show_calendar_bands", True),
+                palette_ctx=palette_ctx,
+                today=tl_node.get("today"),
                 taxonomy=tl_node.get("taxonomy"),
             )
-            tl_node.replace_self(replacement)
+            tl_node.replace_self([nodes.raw("", tl_latex, format="latex")])
 
         for health_node in list(self.document.findall(secops_app_health_node)):
             health_latex = render_app_health_latex(

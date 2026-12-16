@@ -58,7 +58,7 @@ from .renderers.health import build_app_health_docutils_nodes
 from .renderers.summary import build_summary_docutils_nodes
 from .renderers.timeline import build_timeline_docutils_nodes
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 logger = logging.getLogger(__name__)
 

@@ -159,8 +159,49 @@ def test_summary_and_timeline_outputs_are_xml_and_latex_safe(tmp_path: Path):
     assert "Active mean" in latex_sum
     assert "open KEV" in latex_sum
 
-    latex_tl = render_timeline_latex(ds.exposures, title="Timeline_100%")
+    latex_tl = render_timeline_latex(
+        ds.exposures,
+        title="Timeline_100%",
+        period_entries=[
+            ("PI-2026-Q4", datetime.date(2026, 10, 1), datetime.date(2026, 12, 31), "PI"),
+            ("PI-2026-Q4", datetime.date(2026, 10, 1), datetime.date(2026, 12, 31), "PI"),
+        ],
+        today=datetime.date(2026, 10, 20),
+    )
     assert r"Timeline\_100\%" in latex_tl
+    assert r"\begin{tikzpicture}" in latex_tl
+    assert "ddSecopsSurface" in latex_tl
+    assert "ddSecopsTrack" in latex_tl
+    assert "ddSecopsDanger" in latex_tl
+    assert "Today (2026-10-20)" in latex_tl
+    assert latex_tl.count("PI-2026-Q4") == 1
+    for legend_lbl in ("Closed", "In Progress", "Unpatched", "Overdue"):
+        assert legend_lbl in latex_tl
+
+    # Empty exposures and SVG deduplication checks
+    empty_tl = render_timeline_latex([], title="Empty Timeline")
+    assert r"\begin{tikzpicture}" in empty_tl
+    assert "No security findings matched" in empty_tl
+
+    dup_svg = render_timeline_svg(
+        ds.exposures,
+        group_by="team",
+        title="Dedup Bands",
+        period_entries=[
+            ("PI-2026-Q4", datetime.date(2026, 10, 1), datetime.date(2026, 12, 31), "PI"),
+            ("PI-2026-Q4", datetime.date(2026, 10, 1), datetime.date(2026, 12, 31), "PI"),
+        ],
+        palette_ctx=pal_ctx,
+        today=datetime.date(2026, 10, 20),
+        epub=False,
+    )
+    assert dup_svg.count(">PI-2026-Q4</text>") == 1
+
+    # Multi-page chunking (> 28 rows splits into multiple tikzpicture cards)
+    many_exps = ds.exposures * 18
+    chunked_tl = render_timeline_latex(many_exps, title="Large Timeline", today=datetime.date(2026, 10, 20))
+    assert chunked_tl.count(r"\begin{tikzpicture}") >= 2
+    assert "Large Timeline (cont.)" in chunked_tl
 
     # Docutils fallback checks
     assert len(build_summary_docutils_nodes(metrics, title="Doc Summary")) == 3

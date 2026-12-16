@@ -149,11 +149,15 @@ def test_latex_builder_light_and_dark(tmp_path: Path):
             assert r"\begin{tikzpicture}" in tex
             assert "Open vs. Closed by Group" in tex
             assert "Time-to-Fix (Days)" in tex
+            assert "Remediation Schedule" in tex
+            assert "Today (2026-10-20)" in tex
+            assert "PI-2026-Q4" in tex
             assert r"\doxtrSecopsCellColor{ddSecopsToneDanger}" in tex
             assert r"\sphinxstyletheadfamily \doxtrSecopsCellColor" not in tex
             assert r"\doxtrSecopsCellColor" in tex
             assert "Customer Gateway" in tex
             assert r"\begin{longtable}" in tex or r"\begin{tabulary}" in tex
+            assert "doxtr-secops-timeline-docutils-table" not in tex
             for line in tex.splitlines():
                 if r"\definecolor{ddSecopsSurface}" in line:
                     surface_defs[mode] = line
